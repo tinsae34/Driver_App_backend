@@ -8,7 +8,8 @@ from pymongo import MongoClient
 from bson.objectid import ObjectId
 import random
 import requests
-
+import eventlet
+eventlet.monkey_patch()
 # ----------------------- CONFIG -----------------------
 
 load_dotenv()
@@ -343,4 +344,5 @@ def accept_order(order_id):
 # ----------------------- RUN -----------------------
 if __name__ == "__main__":
     socketio.run(app, host="0.0.0.0", port=5050, debug=True)
+
 
