@@ -16,7 +16,7 @@ load_dotenv()
 AFRO_MESSAGE_API_KEY = os.getenv("AFRO_MESSAGE_API_KEY")
 SENDER_ID = os.getenv("AFRO_SENDER_ID")
 MONGO_URI = os.getenv("MONGO_URI");
-DB_NAME = os.getenv("MONGO_DB_NAME", "drivers")
+DB_NAME =  "drivers"
 # ----------------------- APP INIT -----------------------
 app = Flask(__name__)
 CORS(app)
@@ -343,3 +343,4 @@ def accept_order(order_id):
 # ----------------------- RUN -----------------------
 if __name__ == "__main__":
     socketio.run(app, host="0.0.0.0", port=5050, debug=True)
+
