@@ -1,3 +1,5 @@
+import eventlet
+eventlet.monkey_patch()
 from datetime import datetime, timedelta
 import os
 from flask import Flask, request, jsonify
@@ -8,8 +10,7 @@ from pymongo import MongoClient
 from bson.objectid import ObjectId
 import random
 import requests
-import eventlet
-eventlet.monkey_patch()
+
 # ----------------------- CONFIG -----------------------
 
 load_dotenv()
@@ -344,7 +345,11 @@ def accept_order(order_id):
         return jsonify({"success": False, "error": str(e)}), 500
 # ----------------------- RUN -----------------------
 if __name__ == "__main__":
-    socketio.run(app, host="0.0.0.0", port=5050, debug=True)
+    # Get the port from Railway's environment variable (default to 8080 for safety)
+    port = int(os.environ.get("PORT", 8080))
+    
+    # You MUST bind to 0.0.0.0 so the container can accept external traffic
+    socketio.run(app, host="0.0.0.0", port=port, debug=False)
 
 
 
