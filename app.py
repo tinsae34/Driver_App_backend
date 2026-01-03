@@ -14,10 +14,11 @@ eventlet.monkey_patch()
 
 load_dotenv()
 
-AFRO_MESSAGE_API_KEY = os.getenv("AFRO_MESSAGE_API_KEY")
-SENDER_ID = os.getenv("AFRO_SENDER_ID")
-MONGO_URI = os.getenv("MONGO_URI");
-DB_NAME =  "drivers"
+AFRO_MESSAGE_API_KEY = "eyJhbGciOiJIUzI1NiJ9.eyJpZGVudGlmaWVyIjoiU2xKaEVpdFNLNzFlaG9UcnY5WEFCY0NSSk5ieklvcmwiLCJleHAiOjE5MDkyNDkwMDYsImlhdCI6MTc1MTQ4MjYwNiwianRpIjoiNjNkMDhlMjAtYjJiZC00NTFhLWJmZTItZjllOTY1NGM0ZDFjIn0.tZdEa1p19HZ9q_WuhSI9tDDeeKlHlOvDqgT5rl1S39o"
+SENDER_ID = "e80ad9d8-adf3-463f-80f4-7c4b39f7f164"
+MONGO_URI = "mongodb://mongo:oBVNFifLpSpPRhPGUkkubXTTSvDkmMJQ@gondola.proxy.rlwy.net:21344";
+DB_NAME = "drivers"
+
 # ----------------------- APP INIT -----------------------
 app = Flask(__name__)
 CORS(app)
@@ -344,5 +345,6 @@ def accept_order(order_id):
 # ----------------------- RUN -----------------------
 if __name__ == "__main__":
     socketio.run(app, host="0.0.0.0", port=5050, debug=True)
+
 
 
