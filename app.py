@@ -303,70 +303,82 @@ def internal_notify_driver():
     
 from bson import ObjectId
 
+from datetime import datetime
+import pytz
+from bson import ObjectId
+from flask import jsonify, request
+
+# Helper for Ethiopia Time
+def get_addis_time():
+    return datetime.now(pytz.timezone('Africa/Addis_Ababa'))
+
+# ----------------------- ACCEPT ORDER -----------------------
 @app.post("/api/orders/<order_id>/accept")
 def accept_order(order_id):
     try:
         data = request.json
         driver_id = data.get("driver_id")
-
         if not driver_id:
             return jsonify({"success": False, "message": "Driver ID is required"}), 400
 
-        # 1. Find the order
-        order = ordersCol.find_one({"_id": ObjectId(order_id)})
+        now_local = get_addis_time()
 
-        if not order:
-            return jsonify({"success": False, "message": "Order not found"}), 404
-
-        # 2. Check if order is already assigned to someone else
-        if order.get("status") == "accepted":
-            return jsonify({"success": False, "message": "Order already taken by another driver"}), 400
-
-        # 3. Update the order in Database
         update_result = ordersCol.update_one(
-            {"_id": ObjectId(order_id)},
+            {"_id": ObjectId(order_id), "status": {"$ne": "accepted"}}, # Atomic check
             {
                 "$set": {
                     "status": "accepted",
                     "assigned_driver_id": driver_id,
-                    "accepted_at": datetime.now()
+                    "accepted_at": now_local
                 }
             }
         )
 
         if update_result.modified_count > 0:
-            print(f"✅ Order {order_id} accepted by driver {driver_id}")
-            return jsonify({"success": True, "message": "Order accepted successfully"})
-        else:
-            return jsonify({"success": False, "message": "Failed to update order"}), 500
+            # Emit live update so HistoryScreen knows to refresh
+            socketio.emit('order_status_updated', {
+                "assigned_driver_id": driver_id,
+                "status": "accepted"
+            })
+            return jsonify({"success": True, "message": "Order accepted"})
+        
+        return jsonify({"success": False, "message": "Order already taken"}), 400
 
     except Exception as e:
-        print(f"❌ Error accepting order: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
 # ----------------------- COMPLETE ORDER -----------------------
 @app.post("/api/orders/<order_id>/complete")
 def complete_order(order_id):
     try:
-        # 1. Update the order status in the database
+        now_local = get_addis_time()
+        
+        # We need the driver_id to emit the socket specifically to them
+        order = ordersCol.find_one({"_id": ObjectId(order_id)})
+        if not order:
+            return jsonify({"success": False, "message": "Order not found"}), 404
+
         update_result = ordersCol.update_one(
             {"_id": ObjectId(order_id)},
             {
                 "$set": {
                     "status": "delivered",
-                    "completed_at": datetime.utcnow()
+                    "completed_at": now_local
                 }
             }
         )
 
-        if update_result.matched_count == 0:
-            return jsonify({"success": False, "message": "Order not found"}), 404
+        if update_result.matched_count > 0:
+            # ✅ Emit live update for History & Stats
+            socketio.emit('order_status_updated', {
+                "assigned_driver_id": order.get("assigned_driver_id"),
+                "status": "delivered"
+            })
+            return jsonify({"success": True, "message": "Order completed"})
 
-        print(f"✅ Order {order_id} marked as delivered")
-        return jsonify({"success": True, "message": "Order completed successfully"})
+        return jsonify({"success": False, "message": "Failed to update"}), 500
 
     except Exception as e:
-        print(f"❌ Error completing order: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
 # ----------------------- UPDATE DRIVER BALANCE -----------------------
@@ -401,6 +413,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
