@@ -63,31 +63,33 @@ def driver_login():
 @app.get("/api/driver/<driver_mongo_id>/stats")
 def driver_stats(driver_mongo_id):
     try:
-        driver_oid = ObjectId(driver_mongo_id)
-    except:
-        return jsonify({"success": False, "message": "Invalid driver _id"}), 400
+        # Get 'Today' at 00:00:00 in Addis time, stripped of TZ to match your DB
+        now_local = get_forced_local_time()
+        today_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
 
-    driver = drivers_collection.find_one({"_id": driver_oid})
-    if not driver:
-        return jsonify({"success": False, "message": "Driver not found"}), 404
+        total_deliveries = ordersCol.count_documents({"assigned_driver_id": driver_mongo_id})
+        
+        # Use 'createdAt' instead of 'timestamp' for the query, 
+        # as 'createdAt' is the actual Date object in your DB
+        today_deliveries = ordersCol.count_documents({
+            "assigned_driver_id": driver_mongo_id,
+            "createdAt": {"$gte": today_start},
+            "status": {"$in": ["delivered", "successful"]}
+        })
+        
+        canceled_deliveries = ordersCol.count_documents({
+            "assigned_driver_id": driver_mongo_id,
+            "status": "canceled"
+        })
 
-    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    total_deliveries = ordersCol.count_documents({"assigned_driver_id": driver_mongo_id})
-    today_deliveries = ordersCol.count_documents({
-        "assigned_driver_id": driver_mongo_id,
-        "timestamp": {"$gte": today_start}
-    })
-    canceled_deliveries = ordersCol.count_documents({
-        "assigned_driver_id": driver_mongo_id,
-        "status": "canceled"
-    })
-
-    return jsonify({
-        "success": True,
-        "total_deliveries": total_deliveries,
-        "today_deliveries": today_deliveries,
-        "canceled_deliveries": canceled_deliveries
-    })
+        return jsonify({
+            "success": True,
+            "total_deliveries": total_deliveries,
+            "today_deliveries": today_deliveries,
+            "canceled_deliveries": canceled_deliveries
+        })
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
 
 @app.post("/api/delivery/assign")
 def assign_delivery():
@@ -405,6 +407,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
