@@ -8,3 +8,4 @@ eventlet==0.40.2
 gunicorn==23.0.0
 chapa
 httpx>=0.27.0
+pytz
