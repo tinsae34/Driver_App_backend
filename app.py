@@ -343,6 +343,57 @@ def accept_order(order_id):
     except Exception as e:
         print(f"❌ Error accepting order: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
+
+# ----------------------- COMPLETE ORDER -----------------------
+@app.post("/api/orders/<order_id>/complete")
+def complete_order(order_id):
+    try:
+        # 1. Update the order status in the database
+        update_result = ordersCol.update_one(
+            {"_id": ObjectId(order_id)},
+            {
+                "$set": {
+                    "status": "delivered",
+                    "completed_at": datetime.utcnow()
+                }
+            }
+        )
+
+        if update_result.matched_count == 0:
+            return jsonify({"success": False, "message": "Order not found"}), 404
+
+        print(f"✅ Order {order_id} marked as delivered")
+        return jsonify({"success": True, "message": "Order completed successfully"})
+
+    except Exception as e:
+        print(f"❌ Error completing order: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+# ----------------------- UPDATE DRIVER BALANCE -----------------------
+@app.post("/api/driver/<driver_mongo_id>/update_balance")
+def update_driver_balance(driver_mongo_id):
+    try:
+        data = request.json
+        new_balance = data.get("balance")
+
+        if new_balance is None:
+            return jsonify({"success": False, "message": "New balance required"}), 400
+
+        # Update the balance in the drivers collection
+        result = drivers_collection.update_one(
+            {"_id": ObjectId(driver_mongo_id)},
+            {"$set": {"balance": float(new_balance)}}
+        )
+
+        if result.matched_count == 0:
+            return jsonify({"success": False, "message": "Driver not found"}), 404
+
+        print(f"💰 Driver {driver_mongo_id} balance updated to: {new_balance}")
+        return jsonify({"success": True, "message": "Balance updated"})
+
+    except Exception as e:
+        print(f"❌ Error updating balance: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
 # ----------------------- RUN -----------------------
 if __name__ == "__main__":
     # Get the port from Railway's environment variable (default to 8080 for safety)
@@ -350,6 +401,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
