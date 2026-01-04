@@ -308,9 +308,14 @@ import pytz
 from bson import ObjectId
 from flask import jsonify, request
 
-# Helper for Ethiopia Time
-def get_addis_time():
-    return datetime.now(pytz.timezone('Africa/Addis_Ababa'))
+def get_forced_local_time():
+    # 1. Get current time in Addis Ababa
+    addis_tz = pytz.timezone('Africa/Addis_Ababa')
+    now_addis = datetime.now(addis_tz)
+    
+    # 2. Strip the timezone info so it 'tricks' the DB into thinking 
+    # the local time IS the UTC time. This matches your Node.js logic.
+    return now_addis.replace(tzinfo=None)
 
 # ----------------------- ACCEPT ORDER -----------------------
 @app.post("/api/orders/<order_id>/accept")
@@ -318,32 +323,25 @@ def accept_order(order_id):
     try:
         data = request.json
         driver_id = data.get("driver_id")
-        if not driver_id:
-            return jsonify({"success": False, "message": "Driver ID is required"}), 400
-
-        now_local = get_addis_time()
+        
+        # Get time that matches your Node.js 'createdAtLocal' format
+        forced_now = get_forced_local_time()
 
         update_result = ordersCol.update_one(
-            {"_id": ObjectId(order_id), "status": {"$ne": "accepted"}}, # Atomic check
+            {"_id": ObjectId(order_id)},
             {
                 "$set": {
                     "status": "accepted",
                     "assigned_driver_id": driver_id,
-                    "accepted_at": now_local
+                    "accepted_at": forced_now 
                 }
             }
         )
 
         if update_result.modified_count > 0:
-            # Emit live update so HistoryScreen knows to refresh
-            socketio.emit('order_status_updated', {
-                "assigned_driver_id": driver_id,
-                "status": "accepted"
-            })
-            return jsonify({"success": True, "message": "Order accepted"})
-        
-        return jsonify({"success": False, "message": "Order already taken"}), 400
-
+            socketio.emit('order_status_updated', {"assigned_driver_id": driver_id, "status": "accepted"})
+            return jsonify({"success": True})
+        return jsonify({"success": False, "message": "Update failed"}), 400
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
@@ -351,36 +349,30 @@ def accept_order(order_id):
 @app.post("/api/orders/<order_id>/complete")
 def complete_order(order_id):
     try:
-        now_local = get_addis_time()
+        forced_now = get_forced_local_time()
         
-        # We need the driver_id to emit the socket specifically to them
+        # Find order to get driver_id for socket
         order = ordersCol.find_one({"_id": ObjectId(order_id)})
-        if not order:
-            return jsonify({"success": False, "message": "Order not found"}), 404
-
+        
         update_result = ordersCol.update_one(
             {"_id": ObjectId(order_id)},
             {
                 "$set": {
                     "status": "delivered",
-                    "completed_at": now_local
+                    "completed_at": forced_now
                 }
             }
         )
 
         if update_result.matched_count > 0:
-            # ✅ Emit live update for History & Stats
             socketio.emit('order_status_updated', {
                 "assigned_driver_id": order.get("assigned_driver_id"),
                 "status": "delivered"
             })
-            return jsonify({"success": True, "message": "Order completed"})
-
-        return jsonify({"success": False, "message": "Failed to update"}), 500
-
+            return jsonify({"success": True})
+        return jsonify({"success": False, "message": "Order not found"}), 404
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
-
 # ----------------------- UPDATE DRIVER BALANCE -----------------------
 @app.post("/api/driver/<driver_mongo_id>/update_balance")
 def update_driver_balance(driver_mongo_id):
@@ -413,6 +405,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
