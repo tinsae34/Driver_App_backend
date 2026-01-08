@@ -240,7 +240,42 @@ def verify_otp():
             "vehicle_plate": driver["vehicle_plate"]
         }
     })
-# Inside your Python main.py
+    
+def send_push_notification(token, title, body, data=None):
+    """Sends a push notification via Expo SDK"""
+    if not token or not token.startswith("ExponentPushToken"):
+        return
+    try:
+        push_client.publish(
+            PushMessage(to=token, title=title, body=body, data=data, sound="default")
+        )
+        print(f"🔔 Push sent to token: {token}")
+    except Exception as e:
+        print(f"❌ Push error: {e}")
+
+# ----------------------- PUSH TOKEN UPDATE -----------------------
+
+@app.post("/api/driver/update-token")
+def update_push_token():
+    try:
+        data = request.json
+        driver_id = data.get("driver_id")
+        push_token = data.get("push_token")
+
+        if not driver_id or not push_token:
+            return jsonify({"success": False, "message": "Missing driver_id or token"}), 400
+
+        result = drivers_collection.update_one(
+            {"_id": ObjectId(driver_id)},
+            {"$set": {"push_token": push_token}}
+        )
+
+        if result.matched_count == 0:
+            return jsonify({"success": False, "message": "Driver not found"}), 404
+
+        return jsonify({"success": True, "message": "Push token updated"})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
 
 from bson.objectid import ObjectId
 
@@ -250,26 +285,36 @@ from bson import ObjectId
 @app.post("/api/internal/notify_driver")
 def internal_notify_driver():
     data = request.json
-    # Convert to string and remove any hidden newlines or spaces
-    driver_id = str(data.get("driver_id", "")).strip() 
+    driver_id = str(data.get("driver_id", "")).strip()
     delivery_id = str(data.get("delivery_id", "")).strip()
     
-    print(f"📡 Python received request for Order: {delivery_id}")
-
-    # 1. Search for the order using orders_collection
-    delivery = None
+    # 1. Fetch Delivery
     try:
-        # Try finding as ObjectId first
         delivery = ordersCol.find_one({"_id": ObjectId(delivery_id)})
-        if not delivery:
-            # Try finding as String
-            delivery = ordersCol.find_one({"_id": delivery_id})
     except:
         delivery = ordersCol.find_one({"_id": delivery_id})
 
     if not delivery:
-        print(f"❌ Order {delivery_id} not found in database.")
         return jsonify({"success": False, "message": "Order not found"}), 404
+
+    cleaned_delivery = serialize_mongo(delivery)
+
+    # 2. Fetch Driver Push Token
+    driver = drivers_collection.find_one({"_id": ObjectId(driver_id)})
+    if driver and driver.get("push_token"):
+        send_push_notification(
+            token=driver["push_token"],
+            title="New Delivery Request! 📦",
+            body=f"Pickup: {delivery.get('pickup')}\nPrice: {delivery.get('price')} ETB",
+            data={"orderId": delivery_id}
+        )
+
+    # 3. Socket Emit
+    try:
+        socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
+        return jsonify({"success": True})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)})
 
     # 2. 🔥 THE FIX: Recursive cleaning function
     def serialize_mongo(obj):
@@ -407,6 +452,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
