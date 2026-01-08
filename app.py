@@ -10,6 +10,7 @@ from pymongo import MongoClient
 from bson.objectid import ObjectId
 import random
 import requests
+from exponent_server_sdk import PushClient, PushMessage
 
 # ----------------------- CONFIG -----------------------
 
@@ -34,6 +35,8 @@ ordersCol = db_orders["deliveries"]  # This is the 'ordersCol' you want to use
 db_drivers = client["drivers"]
 drivers_collection = db_drivers["drivers"]
 otps_collection = db_drivers["otps"]
+
+push_client = PushClient()
 
 # ----------------------- DRIVER LOGIN BY ID -----------------------
 @app.post("/api/driver/login")
@@ -285,61 +288,59 @@ from bson import ObjectId
 @app.post("/api/internal/notify_driver")
 def internal_notify_driver():
     data = request.json
-    driver_id = str(data.get("driver_id", "")).strip()
+    driver_id = str(data.get("driver_id", "")).strip() 
     delivery_id = str(data.get("delivery_id", "")).strip()
     
-    # 1. Fetch Delivery
+    print(f"📡 Python received request for Order: {delivery_id}")
+
+    # 1. Search for the order
+    delivery = None
     try:
         delivery = ordersCol.find_one({"_id": ObjectId(delivery_id)})
+        if not delivery:
+            delivery = ordersCol.find_one({"_id": delivery_id})
     except:
         delivery = ordersCol.find_one({"_id": delivery_id})
 
     if not delivery:
+        print(f"❌ Order {delivery_id} not found.")
         return jsonify({"success": False, "message": "Order not found"}), 404
 
-    cleaned_delivery = serialize_mongo(delivery)
-
-    # 2. Fetch Driver Push Token
-    driver = drivers_collection.find_one({"_id": ObjectId(driver_id)})
-    if driver and driver.get("push_token"):
-        send_push_notification(
-            token=driver["push_token"],
-            title="New Delivery Request! 📦",
-            body=f"Pickup: {delivery.get('pickup')}\nPrice: {delivery.get('price')} ETB",
-            data={"orderId": delivery_id}
-        )
-
-    # 3. Socket Emit
-    try:
-        socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
-        return jsonify({"success": True})
-    except Exception as e:
-        return jsonify({"success": False, "error": str(e)})
-
-    # 2. 🔥 THE FIX: Recursive cleaning function
+    # 2. Serialize for JSON transmission
     def serialize_mongo(obj):
-        if isinstance(obj, list):
-            return [serialize_mongo(item) for item in obj]
-        if isinstance(obj, dict):
-            return {k: serialize_mongo(v) for k, v in obj.items()}
-        if isinstance(obj, datetime):
-            return obj.isoformat()  # Converts date to "2026-01-02T..."
-        if isinstance(obj, ObjectId):
-            return str(obj)         # Converts ObjectId to "6957..."
+        if isinstance(obj, list): return [serialize_mongo(item) for item in obj]
+        if isinstance(obj, dict): return {k: serialize_mongo(v) for k, v in obj.items()}
+        if isinstance(obj, datetime): return obj.isoformat()
+        if isinstance(obj, ObjectId): return str(obj)
         return obj
 
     cleaned_delivery = serialize_mongo(delivery)
 
-    target_room = str(driver_id).strip()
+    # --- PUSH NOTIFICATION LOGIC ---
+    # 3. Find the driver's push token
+    driver = drivers_collection.find_one({"_id": ObjectId(driver_id)})
+    
+    if driver and "push_token" in driver:
+        token = driver["push_token"]
+        print(f"🔔 Attempting Push to driver: {driver.get('name')} using token: {token[:15]}...")
+        
+        # Trigger the helper function we defined earlier
+        send_push_notification(
+            token=token,
+            title="New Delivery Request! 📦",
+            body=f"Pickup: {delivery.get('pickup')}\nPrice: {delivery.get('price')} ETB",
+            data={"orderId": str(delivery_id)}
+        )
+    else:
+        print(f"⚠️ No push_token found for driver {driver_id}. Skipping push.")
+    # -------------------------------
 
-    # 3. Emit via Socket.io
+    # 4. Emit via Socket.io
     try:
         print(f"📡 Attempting emit to room: {driver_id}")
-        
-        # 1. Primary: Targeted to driver
+        # Targeted to driver
         socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
-        
-        # 2. Secondary: Broadcast to everyone (Keep this for 1 test to see if it works!)
+        # Broadcast (Optional test)
         socketio.emit("new_delivery", cleaned_delivery) 
         
         print(f"🚀 SUCCESS: Data pushed to Socket Stack")
@@ -452,6 +453,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
