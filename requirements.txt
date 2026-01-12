@@ -4,9 +4,10 @@ Flask-Cors==6.0.1
 pymongo==4.14.0
 python-dotenv==1.1.1
 requests==2.32.4
-eventlet==0.40.2
+gevent
 gunicorn==23.0.0
 chapa
 httpx>=0.27.0
 pytz
 exponent-server-sdk
+
