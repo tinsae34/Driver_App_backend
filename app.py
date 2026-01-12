@@ -1,5 +1,5 @@
-import eventlet
-eventlet.monkey_patch()
+from gevent import monkey
+monkey.patch_all()
 from datetime import datetime, timedelta
 import os
 from flask import Flask, request, jsonify
@@ -24,7 +24,7 @@ DB_NAME = os.getenv("MONGO_DB_NAME", "drivers")
 # ----------------------- APP INIT -----------------------
 app = Flask(__name__)
 CORS(app)
-socketio = SocketIO(app, cors_allowed_origins="*")
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='gevent')
 
 client = MongoClient(MONGO_URI)
 
@@ -453,6 +453,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
