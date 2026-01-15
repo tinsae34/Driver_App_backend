@@ -387,10 +387,18 @@ def accept_order(order_id):
         )
 
         if update_result.modified_count > 0:
-            socketio.emit('order_status_updated', {"assigned_driver_id": driver_id, "status": "accepted"})
+            # FIX: Include order_id and convert datetime to string
+            socketio.emit('order_status_updated', {
+                "order_id": str(order_id),  # Required for Dashboard to find the row
+                "assigned_driver_id": driver_id, 
+                "status": "accepted",
+                "accepted_at": forced_now.isoformat()  # Prevents JSON serializable error
+            })
             return jsonify({"success": True})
+            
         return jsonify({"success": False, "message": "Update failed"}), 400
     except Exception as e:
+        print(f"Accept Order Error: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
 # ----------------------- COMPLETE ORDER -----------------------
@@ -425,8 +433,15 @@ def complete_order(order_id):
                 "completed_at": forced_now.isoformat()  # <--- FIX: Added .isoformat()
             })
             
-            # 4. Return success - Ensure no datetime objects are in this dict
-            return jsonify({"success": True})
+           try:
+                # Replace with your actual Node server URL
+                requests.post("https://backend-production-4394.up.railway.app", json={
+                    "order_id": str(order_id),
+                    "status": "delivered",
+                    "completed_at": forced_now.isoformat()
+                }, timeout=2)
+            except Exception as e:
+                print(f"Sync to Node failed: {e}")
         
         return jsonify({"success": False, "message": "Update failed"}), 400
         
@@ -467,6 +482,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
