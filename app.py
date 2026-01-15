@@ -424,24 +424,22 @@ def complete_order(order_id):
             }
         )
 
+        # Inside your complete_order function
         if update_result.matched_count > 0:
-            # 3. Emit via Socket - convert datetime to string using .isoformat()
-            socketio.emit('order_status_updated', {
-                "order_id": str(order_id),
-                "assigned_driver_id": order.get("assigned_driver_id"),
-                "status": "delivered",
-                "completed_at": forced_now.isoformat()  # <--- FIX: Added .isoformat()
-            })
-            
-           try:
-                # Replace with your actual Node server URL
-                requests.post("https://backend-production-4394.up.railway.app", json={
+            socketio.emit('order_status_updated', { ... }) # Local Python broadcast
+        
+            # 1. Add /api/status-sync to your URL
+            try:
+                requests.post("https://backend-production-4394.up.railway.app/api/status-sync", json={
                     "order_id": str(order_id),
                     "status": "delivered",
                     "completed_at": forced_now.isoformat()
                 }, timeout=2)
             except Exception as e:
                 print(f"Sync to Node failed: {e}")
+        
+            # 2. MOVE THIS HERE (Inside the IF block)
+            return jsonify({"success": True})
         
         return jsonify({"success": False, "message": "Update failed"}), 400
         
@@ -482,6 +480,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
