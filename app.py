@@ -28,9 +28,9 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode='gevent')
 
 client = MongoClient(MONGO_URI)
 
-# Match your Node.js Logic
+
 db_orders = client["tolo_delivery"]
-ordersCol = db_orders["deliveries"]  # This is the 'ordersCol' you want to use
+ordersCol = db_orders["deliveries"] 
 
 db_drivers = client["drivers"]
 drivers_collection = db_drivers["drivers"]
@@ -66,14 +66,11 @@ def driver_login():
 @app.get("/api/driver/<driver_mongo_id>/stats")
 def driver_stats(driver_mongo_id):
     try:
-        # Get 'Today' at 00:00:00 in Addis time, stripped of TZ to match your DB
         now_local = get_forced_local_time()
         today_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
 
         total_deliveries = ordersCol.count_documents({"assigned_driver_id": driver_mongo_id})
-        
-        # Use 'createdAt' instead of 'timestamp' for the query, 
-        # as 'createdAt' is the actual Date object in your DB
+
         today_deliveries = ordersCol.count_documents({
             "assigned_driver_id": driver_mongo_id,
             "createdAt": {"$gte": today_start},
@@ -136,9 +133,6 @@ def driver_deliveries(driver_mongo_id):
         d["_id"] = str(d["_id"])
     return jsonify({"success": True, "deliveries": deliveries})
 
-# ----------------------- SEND OTP -----------------------
-
-# ----------------------- SEND OTP -----------------------
 # ----------------------- HELPER -----------------------
 def normalize_eth_phone(phone: str):
     """
@@ -317,14 +311,12 @@ def internal_notify_driver():
     cleaned_delivery = serialize_mongo(delivery)
 
     # --- PUSH NOTIFICATION LOGIC ---
-    # 3. Find the driver's push token
     driver = drivers_collection.find_one({"_id": ObjectId(driver_id)})
     
     if driver and "push_token" in driver:
         token = driver["push_token"]
         print(f"🔔 Attempting Push to driver: {driver.get('name')} using token: {token[:15]}...")
         
-        # Trigger the helper function we defined earlier
         send_push_notification(
             token=token,
             title="New Delivery Request! 📦",
@@ -348,6 +340,7 @@ def internal_notify_driver():
     except Exception as e:
         print(f"❌ Socket Error: {e}")
         return jsonify({"success": False})
+        
     
 from bson import ObjectId
 
@@ -357,12 +350,10 @@ from bson import ObjectId
 from flask import jsonify, request
 
 def get_forced_local_time():
-    # 1. Get current time in Addis Ababa
     addis_tz = pytz.timezone('Africa/Addis_Ababa')
     now_addis = datetime.now(addis_tz)
     
-    # 2. Strip the timezone info so it 'tricks' the DB into thinking 
-    # the local time IS the UTC time. This matches your Node.js logic.
+  
     return now_addis.replace(tzinfo=None)
 
 # ----------------------- ACCEPT ORDER -----------------------
@@ -372,7 +363,7 @@ def accept_order(order_id):
         data = request.json
         driver_id = data.get("driver_id")
         
-        # Get time that matches your Node.js 'createdAtLocal' format
+
         forced_now = get_forced_local_time()
 
         update_result = ordersCol.update_one(
@@ -387,12 +378,11 @@ def accept_order(order_id):
         )
 
         if update_result.modified_count > 0:
-            # FIX: Include order_id and convert datetime to string
             socketio.emit('order_status_updated', {
-                "order_id": str(order_id),  # Required for Dashboard to find the row
+                "order_id": str(order_id),  
                 "assigned_driver_id": driver_id, 
                 "status": "accepted",
-                "accepted_at": forced_now.isoformat()  # Prevents JSON serializable error
+                "accepted_at": forced_now.isoformat() 
             })
             return jsonify({"success": True})
             
@@ -416,7 +406,6 @@ def complete_order(order_id):
             {"$set": {"status": "delivered", "completed_at": forced_now}}
         )
 
-        # The JSON data must be a clean dictionary
         sync_data = {
             "order_id": str(order_id),
             "status": "delivered",
@@ -428,7 +417,6 @@ def complete_order(order_id):
 
         # Sync to Node.js
         try:
-            # Ensure the URL ends with the new endpoint /api/status-sync
             requests.post(
                 "https://backend-production-4394.up.railway.app/api/status-sync", 
                 json=sync_data, 
@@ -471,11 +459,9 @@ def update_driver_balance(driver_mongo_id):
         
 # ----------------------- RUN -----------------------
 if __name__ == "__main__":
-    # Get the port from Railway's environment variable (default to 8080 for safety)
     port = int(os.environ.get("PORT", 8080))
-    
-    # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
