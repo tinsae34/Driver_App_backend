@@ -447,69 +447,6 @@ def update_driver_balance(driver_mongo_id):
         print(f"❌ Error updating balance: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
-# ----------------------- DRIVER DELIVERY STATS -----------------------
-@app.get("/api/driver/<driver_mongo_id>/stats")
-def driver_stats(driver_mongo_id):
-    try:
-        now_local = get_forced_local_time()
-        today_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
-
-        total_deliveries = ordersCol.count_documents({"assigned_driver_id": driver_mongo_id})
-        
-        # FIXED: Include 'delivered' in today's count so driver sees progress 
-        # while waiting for dispatcher approval
-        today_deliveries = ordersCol.count_documents({
-            "assigned_driver_id": driver_mongo_id,
-            "createdAt": {"$gte": today_start},
-            "status": {"$in": ["delivered", "successful"]} 
-        })
-        
-        canceled_deliveries = ordersCol.count_documents({
-            "assigned_driver_id": driver_mongo_id,
-            "status": "canceled"
-        })
-
-        return jsonify({
-            "success": True,
-            "total_deliveries": total_deliveries,
-            "today_deliveries": today_deliveries,
-            "canceled_deliveries": canceled_deliveries
-        })
-    except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
-
-# ----------------------- COMPLETE ORDER -----------------------
-@app.post("/api/orders/<order_id>/complete")
-def complete_order(order_id):
-    try:
-        forced_now = get_forced_local_time()
-        
-        # 1. Update to 'delivered' status only
-        update_result = ordersCol.find_one_and_update(
-            {"_id": ObjectId(order_id)},
-            {
-                "$set": {
-                    "status": "delivered", 
-                    "completed_at": forced_now
-                }
-            },
-            return_document=True # Returns the updated doc to get driver_id
-        )
-
-        if update_result:
-            # 2. Notify Dashboard via Socket
-            # We emit 'order_status_updated' which your dashboard listens to
-            socketio.emit('order_status_updated', {
-                "order_id": str(order_id),
-                "assigned_driver_id": update_result.get("assigned_driver_id"),
-                "status": "delivered"
-            })
-            
-            return jsonify({"success": True, "message": "Marked as delivered. Awaiting dispatcher approval."})
-        
-        return jsonify({"success": False, "message": "Order not found"}), 404
-    except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
         
 # ----------------------- RUN -----------------------
 if __name__ == "__main__":
@@ -518,6 +455,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
