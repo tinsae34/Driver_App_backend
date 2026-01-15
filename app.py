@@ -446,6 +446,29 @@ def update_driver_balance(driver_mongo_id):
     except Exception as e:
         print(f"❌ Error updating balance: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
+
+@app.post("/api/orders/<order_id>/complete")
+def complete_order(order_id):
+    try:
+        forced_now = get_forced_local_time()
+        update_result = ordersCol.find_one_and_update(
+            {"_id": ObjectId(order_id)},
+            {"$set": {"status": "delivered", "delivered_at": forced_now}},
+            return_document=True
+        )
+
+        if update_result:
+            NODE_BACKEND_URL = "https://backend-production-4394.up.railway.app/" 
+            requests.post(
+                f"{NODE_BACKEND_URL}/api/internal/order-updated-webhook",
+                json={"order_id": str(order_id)},
+                timeout=2
+            )
+            return jsonify({"success": True})
+        return jsonify({"success": False, "message": "Order not found"}), 404
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+        
 # ----------------------- RUN -----------------------
 if __name__ == "__main__":
     # Get the port from Railway's environment variable (default to 8080 for safety)
@@ -453,6 +476,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
