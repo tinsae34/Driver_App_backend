@@ -402,46 +402,42 @@ def accept_order(order_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 # ----------------------- COMPLETE ORDER -----------------------
-# ----------------------- COMPLETE ORDER -----------------------
 @app.post("/api/orders/<order_id>/complete")
 def complete_order(order_id):
     try:
         forced_now = get_forced_local_time()
-        
-        # 1. Find order first to ensure it exists and get driver_id
         order = ordersCol.find_one({"_id": ObjectId(order_id)})
         if not order:
             return jsonify({"success": False, "message": "Order not found"}), 404
         
-        # 2. Update the database
-        update_result = ordersCol.update_one(
+        # Update DB
+        ordersCol.update_one(
             {"_id": ObjectId(order_id)},
-            {
-                "$set": {
-                    "status": "delivered",
-                    "completed_at": forced_now
-                }
-            }
+            {"$set": {"status": "delivered", "completed_at": forced_now}}
         )
 
-        # Inside your complete_order function
-        if update_result.matched_count > 0:
-            socketio.emit('order_status_updated', { ... }) # Local Python broadcast
-        
-            # 1. Add /api/status-sync to your URL
-            try:
-                requests.post("https://backend-production-4394.up.railway.app/api/status-sync", json={
-                    "order_id": str(order_id),
-                    "status": "delivered",
-                    "completed_at": forced_now.isoformat()
-                }, timeout=2)
-            except Exception as e:
-                print(f"Sync to Node failed: {e}")
-        
-            # 2. MOVE THIS HERE (Inside the IF block)
-            return jsonify({"success": True})
-        
-        return jsonify({"success": False, "message": "Update failed"}), 400
+        # The JSON data must be a clean dictionary
+        sync_data = {
+            "order_id": str(order_id),
+            "status": "delivered",
+            "completed_at": forced_now.isoformat()
+        }
+
+        # Local Socket Emit
+        socketio.emit('order_status_updated', sync_data)
+
+        # Sync to Node.js
+        try:
+            # Ensure the URL ends with the new endpoint /api/status-sync
+            requests.post(
+                "https://backend-production-4394.up.railway.app/api/status-sync", 
+                json=sync_data, 
+                timeout=2
+            )
+        except Exception as e:
+            print(f"Sync to Node failed: {e}")
+
+        return jsonify({"success": True})
         
     except Exception as e:
         print(f"Error in complete_order: {e}")
@@ -480,6 +476,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
