@@ -413,11 +413,16 @@ def complete_order(order_id):
         )
 
         if update_result.matched_count > 0:
+            # --- FIX STARTS HERE ---
             socketio.emit('order_status_updated', {
+                "order_id": str(order_id),  # <--- VERY IMPORTANT: This tells React which row to update
                 "assigned_driver_id": order.get("assigned_driver_id"),
-                "status": "delivered"
+                "status": "delivered",
+                "completed_at": forced_now    # <--- This matches your !!o.completed_at check
             })
+            # --- FIX ENDS HERE ---
             return jsonify({"success": True})
+        
         return jsonify({"success": False, "message": "Order not found"}), 404
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
@@ -455,6 +460,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
