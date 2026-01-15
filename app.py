@@ -394,14 +394,18 @@ def accept_order(order_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 # ----------------------- COMPLETE ORDER -----------------------
+# ----------------------- COMPLETE ORDER -----------------------
 @app.post("/api/orders/<order_id>/complete")
 def complete_order(order_id):
     try:
         forced_now = get_forced_local_time()
         
-        # Find order to get driver_id for socket
+        # 1. Find order first to ensure it exists and get driver_id
         order = ordersCol.find_one({"_id": ObjectId(order_id)})
+        if not order:
+            return jsonify({"success": False, "message": "Order not found"}), 404
         
+        # 2. Update the database
         update_result = ordersCol.update_one(
             {"_id": ObjectId(order_id)},
             {
@@ -413,18 +417,21 @@ def complete_order(order_id):
         )
 
         if update_result.matched_count > 0:
-            # --- FIX STARTS HERE ---
+            # 3. Emit via Socket - convert datetime to string using .isoformat()
             socketio.emit('order_status_updated', {
-                "order_id": str(order_id),  # <--- VERY IMPORTANT: This tells React which row to update
+                "order_id": str(order_id),
                 "assigned_driver_id": order.get("assigned_driver_id"),
                 "status": "delivered",
-                "completed_at": forced_now    # <--- This matches your !!o.completed_at check
+                "completed_at": forced_now.isoformat()  # <--- FIX: Added .isoformat()
             })
-            # --- FIX ENDS HERE ---
+            
+            # 4. Return success - Ensure no datetime objects are in this dict
             return jsonify({"success": True})
         
-        return jsonify({"success": False, "message": "Order not found"}), 404
+        return jsonify({"success": False, "message": "Update failed"}), 400
+        
     except Exception as e:
+        print(f"Error in complete_order: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 # ----------------------- UPDATE DRIVER BALANCE -----------------------
 @app.post("/api/driver/<driver_mongo_id>/update_balance")
@@ -460,6 +467,7 @@ if __name__ == "__main__":
     
     # You MUST bind to 0.0.0.0 so the container can accept external traffic
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
