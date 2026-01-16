@@ -245,7 +245,7 @@ def verify_otp():
             "mongodb_id": driver["_id"],
             "name": driver["name"],
             "phone": driver["phone"],
-            "vehicle_plate": driver["vehicle_plate"]
+            "vehicle_plate": driver["vehicle_plate"],
             "push_token": driver.get("push_token")
         }
     })
@@ -473,6 +473,7 @@ def update_driver_balance(driver_mongo_id):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
