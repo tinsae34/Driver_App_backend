@@ -201,7 +201,9 @@ def verify_otp():
     data = request.json
     phone_raw = data.get("phone")
     otp_input = data.get("otp")
+    push_token = data.get("push_token")
 
+    
     if not phone_raw or not otp_input:
         return jsonify({"success": False, "message": "Phone and OTP required"}), 400
 
@@ -221,7 +223,16 @@ def verify_otp():
     if str(record["otp"]) != str(otp_input):
         print(f"Verify OTP failed: invalid OTP {otp_input} for {phone}")
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
+        
+    update_fields = {}
+    if push_token:
+        update_fields["push_token"] = push_token
 
+    
+    drivers_collection.update_one(
+        {"phone": phone},
+        {"$set": update_fields}
+    )
     driver = drivers_collection.find_one({"phone": phone})
     if not driver:
         return jsonify({"success": False, "message": "Driver not found"}), 404
@@ -235,6 +246,7 @@ def verify_otp():
             "name": driver["name"],
             "phone": driver["phone"],
             "vehicle_plate": driver["vehicle_plate"]
+            "push_token": driver.get("push_token")
         }
     })
     
@@ -461,6 +473,7 @@ def update_driver_balance(driver_mongo_id):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
