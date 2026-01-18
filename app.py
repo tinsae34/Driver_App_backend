@@ -322,57 +322,46 @@ def internal_notify_driver():
     print(f"📡 Python received request for Order: {delivery_id}")
 
     # 1. Search for the order
-    delivery = None
     try:
         delivery = ordersCol.find_one({"_id": ObjectId(delivery_id)})
-        if not delivery:
-            delivery = ordersCol.find_one({"_id": delivery_id})
     except:
         delivery = ordersCol.find_one({"_id": delivery_id})
 
     if not delivery:
-        print(f"❌ Order {delivery_id} not found.")
         return jsonify({"success": False, "message": "Order not found"}), 404
 
-    # 2. Serialize for JSON transmission
+    # 2. Fetch Driver for FCM Token
+    try:
+        driver = drivers_collection.find_one({"_id": ObjectId(driver_id)})
+    except:
+        driver = drivers_collection.find_one({"_id": driver_id})
+    
+    # 3. Trigger Firebase Push
+    if driver and driver.get("fcm_token"):
+        token = driver["fcm_token"]
+        print(f"🔔 Sending FCM Push to driver: {driver.get('name')}")
+        send_fcm_push(
+            token=token,
+            title="New Delivery Assigned! 📦",
+            body=f"Pickup: {delivery.get('pickup', 'N/A')}\nPrice: {delivery.get('price', 'N/A')} ETB",
+            # This key MUST match what the React Native app looks for
+            data={"orderId": str(delivery_id)} 
+        )
+    else:
+        print(f"⚠️ FCM push skipped: No token for driver {driver_id}")
+
+    # 4. Serialize and Emit Socket
     def serialize_mongo(obj):
-        if isinstance(obj, list): return [serialize_mongo(item) for item in obj]
-        if isinstance(obj, dict): return {k: serialize_mongo(v) for k, v in obj.items()}
         if isinstance(obj, datetime): return obj.isoformat()
         if isinstance(obj, ObjectId): return str(obj)
+        if isinstance(obj, dict): return {k: serialize_mongo(v) for k, v in obj.items()}
+        if isinstance(obj, list): return [serialize_mongo(i) for i in obj]
         return obj
 
     cleaned_delivery = serialize_mongo(delivery)
-
-    # --- PUSH NOTIFICATION LOGIC ---
-    driver = drivers_collection.find_one({"_id": ObjectId(driver_id)})
+    socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
     
-    if driver and "fcm_token" in driver:
-        token = driver["fcm_token"]
-        send_fcm_push(
-            token=token,
-            title="New Delivery Request! 📦",
-            body=f"Pickup: {delivery.get('pickup')}\nPrice: {delivery.get('price')} ETB",
-            data={"orderId": str(delivery_id)}
-        )
-    else:
-        print(f"⚠️ No fcm_token found for driver {driver_id}")
-    # -------------------------------
-
-    # 4. Emit via Socket.io
-    try:
-        print(f"📡 Attempting emit to room: {driver_id}")
-        # Targeted to driver
-        socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
-        # Broadcast (Optional test)
-        socketio.emit("new_delivery", cleaned_delivery) 
-        
-        print(f"🚀 SUCCESS: Data pushed to Socket Stack")
-        return jsonify({"success": True})
-    except Exception as e:
-        print(f"❌ Socket Error: {e}")
-        return jsonify({"success": False})
-        
+    return jsonify({"success": True})
     
 from bson import ObjectId
 
@@ -493,6 +482,7 @@ def update_driver_balance(driver_mongo_id):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
