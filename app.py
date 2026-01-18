@@ -24,12 +24,7 @@ MONGO_URI = os.getenv("MONGO_URI");
 DB_NAME = os.getenv("MONGO_DB_NAME", "drivers")
 
 
-firebase_config = os.getenv("FIREBASE_CONFIG_JSON")
-if firebase_config:
-    cred = credentials.Certificate(json.loads(firebase_config))
-else:
-    cred = credentials.Certificate("./firebase-key1.json")
-
+cred = credentials.Certificate("firebase-key1.json")
 firebase_admin.initialize_app(cred)
 
 # ----------------------- APP INIT -----------------------
@@ -489,6 +484,7 @@ def update_driver_balance(driver_mongo_id):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
