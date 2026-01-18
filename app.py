@@ -28,7 +28,7 @@ firebase_config = os.getenv("FIREBASE_CONFIG_JSON")
 if firebase_config:
     cred = credentials.Certificate(json.loads(firebase_config))
 else:
-    cred = credentials.Certificate("./firebase-key.json")
+    cred = credentials.Certificate("./firebase-key1.json")
 
 firebase_admin.initialize_app(cred)
 
@@ -493,6 +493,7 @@ def update_driver_balance(driver_mongo_id):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
