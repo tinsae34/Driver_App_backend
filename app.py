@@ -262,12 +262,10 @@ def verify_otp():
     })
     
 def send_fcm_push(token, title, body, data=None):
-    """Sends a push notification via Firebase FCM"""
     if not token:
         return
     
     try:
-        # Convert all data values to strings (FCM requirement)
         fcm_data = {str(k): str(v) for k, v in data.items()} if data else {}
         
         message = messaging.Message(
@@ -277,6 +275,15 @@ def send_fcm_push(token, title, body, data=None):
             ),
             data=fcm_data,
             token=token,
+            # Add Android specific priority and channel
+            android=messaging.AndroidConfig(
+                priority='high',
+                notification=messaging.AndroidNotification(
+                    channel_id='default',  # Must match the channel in your React Native app
+                    sound='default',
+                    priority='max'
+                ),
+            ),
         )
         response = messaging.send(message)
         print(f"🚀 FCM Push sent: {response}")
@@ -482,6 +489,7 @@ def update_driver_balance(driver_mongo_id):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
