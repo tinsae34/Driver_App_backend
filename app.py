@@ -11,6 +11,8 @@ from bson.objectid import ObjectId
 import random
 import requests
 from exponent_server_sdk import PushClient, PushMessage
+import firebase_admin 
+
 
 # ----------------------- CONFIG -----------------------
 
@@ -20,6 +22,15 @@ AFRO_MESSAGE_API_KEY = os.getenv("AFRO_MESSAGE_API_KEY")
 SENDER_ID = os.getenv("AFRO_SENDER_ID")
 MONGO_URI = os.getenv("MONGO_URI");
 DB_NAME = os.getenv("MONGO_DB_NAME", "drivers")
+
+
+firebase_config = os.getenv("FIREBASE_CONFIG_JSON")
+if firebase_config:
+    cred = credentials.Certificate(json.loads(firebase_config))
+else:
+    cred = credentials.Certificate("./firebase-key.json")
+
+firebase_admin.initialize_app(cred)
 
 # ----------------------- APP INIT -----------------------
 app = Flask(__name__)
@@ -201,7 +212,7 @@ def verify_otp():
     data = request.json
     phone_raw = data.get("phone")
     otp_input = data.get("otp")
-    push_token = data.get("push_token")
+    fcm_token = data.get("fcm_token")
 
     
     if not phone_raw or not otp_input:
@@ -225,8 +236,8 @@ def verify_otp():
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
         
     update_fields = {}
-    if push_token:
-        update_fields["push_token"] = push_token
+    if fcm_token:
+        update_fields["fcm_token"] = fcm_token
 
     
     drivers_collection.update_one(
@@ -250,17 +261,28 @@ def verify_otp():
         }
     })
     
-def send_push_notification(token, title, body, data=None):
-    """Sends a push notification via Expo SDK"""
-    if not token or not token.startswith("ExponentPushToken"):
+def send_fcm_push(token, title, body, data=None):
+    """Sends a push notification via Firebase FCM"""
+    if not token:
         return
+    
     try:
-        push_client.publish(
-            PushMessage(to=token, title=title, body=body, data=data, sound="default")
+        # Convert all data values to strings (FCM requirement)
+        fcm_data = {str(k): str(v) for k, v in data.items()} if data else {}
+        
+        message = messaging.Message(
+            notification=messaging.Notification(
+                title=title,
+                body=body,
+            ),
+            data=fcm_data,
+            token=token,
         )
-        print(f"🔔 Push sent to token: {token}")
+        response = messaging.send(message)
+        print(f"🚀 FCM Push sent: {response}")
     except Exception as e:
-        print(f"❌ Push error: {e}")
+        print(f"❌ FCM Push error: {e}")
+        
 
 # ----------------------- PUSH TOKEN UPDATE -----------------------
 
@@ -269,14 +291,14 @@ def update_push_token():
     try:
         data = request.json
         driver_id = data.get("driver_id")
-        push_token = data.get("push_token")
+        fcm_token = data.get("fcm_token")
 
-        if not driver_id or not push_token:
-            return jsonify({"success": False, "message": "Missing driver_id or token"}), 400
+        if not driver_id or not fcm_token:
+            return jsonify({"success": False, "message": "Missing info"}), 400
 
         result = drivers_collection.update_one(
             {"_id": ObjectId(driver_id)},
-            {"$set": {"push_token": push_token}}
+            {"$set": {"fcm_token": fcm_token}}
         )
 
         if result.matched_count == 0:
@@ -325,18 +347,16 @@ def internal_notify_driver():
     # --- PUSH NOTIFICATION LOGIC ---
     driver = drivers_collection.find_one({"_id": ObjectId(driver_id)})
     
-    if driver and "push_token" in driver:
-        token = driver["push_token"]
-        print(f"🔔 Attempting Push to driver: {driver.get('name')} using token: {token[:15]}...")
-        
-        send_push_notification(
+    if driver and "fcm_token" in driver:
+        token = driver["fcm_token"]
+        send_fcm_push(
             token=token,
             title="New Delivery Request! 📦",
             body=f"Pickup: {delivery.get('pickup')}\nPrice: {delivery.get('price')} ETB",
             data={"orderId": str(delivery_id)}
         )
     else:
-        print(f"⚠️ No push_token found for driver {driver_id}. Skipping push.")
+        print(f"⚠️ No fcm_token found for driver {driver_id}")
     # -------------------------------
 
     # 4. Emit via Socket.io
@@ -473,6 +493,7 @@ def update_driver_balance(driver_mongo_id):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
