@@ -21,7 +21,7 @@ load_dotenv()
 
 AFRO_MESSAGE_API_KEY = os.getenv("AFRO_MESSAGE_API_KEY")
 SENDER_ID = os.getenv("AFRO_SENDER_ID")
-MONGO_URI = os.getenv("MONGO_URI");
+MONGO_URI = os.getenv("MONGO_URI")
 DB_NAME = os.getenv("MONGO_DB_NAME", "drivers")
 
 
@@ -203,7 +203,6 @@ def send_otp():
     print(f"OTP sent to {phone}: {otp}")  # Debug log
     return jsonify({"success": True, "message": "OTP sent", "phone": phone})
 
-# ----------------------- VERIFY OTP -----------------------
 @app.post("/api/driver/verify_otp")
 def verify_otp():
     data = request.json
@@ -211,49 +210,48 @@ def verify_otp():
     otp_input = data.get("otp")
     fcm_token = data.get("fcm_token")
 
-    
     if not phone_raw or not otp_input:
         return jsonify({"success": False, "message": "Phone and OTP required"}), 400
 
     phone = normalize_eth_phone(phone_raw)
-    if not phone:
-        return jsonify({"success": False, "message": "Invalid Ethiopian number"}), 400
-
+    
+    # 1. Check OTP record
     record = otps_collection.find_one({"phone": phone})
     if not record:
-        print(f"Verify OTP failed: no record for {phone}")
         return jsonify({"success": False, "message": "OTP not found"}), 404
 
+    # 2. Validation Logic
     if datetime.utcnow() > record["expires_at"]:
-        print(f"Verify OTP failed: OTP expired for {phone}")
         return jsonify({"success": False, "message": "OTP expired"}), 400
 
     if str(record["otp"]) != str(otp_input):
-        print(f"Verify OTP failed: invalid OTP {otp_input} for {phone}")
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
-        
-   update_fields = {}
-    if fcm_token:
-        update_fields["fcm_token"] = fcm_token
 
-    
-    drivers_collection.update_one(
+    # 3. Update Driver & Sync Token (Single Step)
+    update_data = {}
+    if fcm_token:
+        update_data["fcm_token"] = fcm_token
+
+    driver = drivers_collection.find_one_and_update(
         {"phone": phone},
-        {"$set": update_fields}
+        {"$set": update_data},
+        return_document=True # Returns the updated document
     )
-    driver = drivers_collection.find_one({"phone": phone})
+
     if not driver:
         return jsonify({"success": False, "message": "Driver not found"}), 404
 
-    driver["_id"] = str(driver["_id"])
-    print(f"OTP verified successfully for {phone}")
+    # 4. Cleanup: Delete used OTP
+    otps_collection.delete_one({"_id": record["_id"]})
+
+    # 5. Response
     return jsonify({
         "success": True,
         "driver": {
-            "mongodb_id": driver["_id"],
-            "name": driver["name"],
-            "phone": driver["phone"],
-            "vehicle_plate": driver["vehicle_plate"],
+            "mongodb_id": str(driver["_id"]),
+            "name": driver.get("name"),
+            "phone": driver.get("phone"),
+            "vehicle_plate": driver.get("vehicle_plate"),
             "fcm_token": driver.get("fcm_token")
         }
     })
@@ -502,7 +500,6 @@ def update_driver_balance(driver_mongo_id):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
-
 
 
 
