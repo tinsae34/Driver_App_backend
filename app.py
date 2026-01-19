@@ -11,8 +11,6 @@ from bson.objectid import ObjectId
 import random
 import requests
 from exponent_server_sdk import PushClient, PushMessage
-import firebase_admin
-from firebase_admin import credentials, messaging
 
 # ----------------------- CONFIG -----------------------
 
@@ -22,10 +20,6 @@ AFRO_MESSAGE_API_KEY = os.getenv("AFRO_MESSAGE_API_KEY")
 SENDER_ID = os.getenv("AFRO_SENDER_ID")
 MONGO_URI = os.getenv("MONGO_URI");
 DB_NAME = os.getenv("MONGO_DB_NAME", "drivers")
-
-
-cred = credentials.Certificate("firebase-key1.json")
-firebase_admin.initialize_app(cred)
 
 # ----------------------- APP INIT -----------------------
 app = Flask(__name__)
@@ -207,7 +201,7 @@ def verify_otp():
     data = request.json
     phone_raw = data.get("phone")
     otp_input = data.get("otp")
-    fcm_token = data.get("fcm_token")
+    push_token = data.get("push_token")
 
     
     if not phone_raw or not otp_input:
@@ -231,8 +225,8 @@ def verify_otp():
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
         
     update_fields = {}
-    if fcm_token:
-        update_fields["fcm_token"] = fcm_token
+    if push_token:
+        update_fields["push_token"] = push_token
 
     
     drivers_collection.update_one(
@@ -252,39 +246,21 @@ def verify_otp():
             "name": driver["name"],
             "phone": driver["phone"],
             "vehicle_plate": driver["vehicle_plate"],
-            "fcm_token": driver.get("fcm_token")
+            "push_token": driver.get("push_token")
         }
     })
     
-def send_fcm_push(token, title, body, data=None):
-    if not token:
+def send_push_notification(token, title, body, data=None):
+    """Sends a push notification via Expo SDK"""
+    if not token or not token.startswith("ExponentPushToken"):
         return
-    
     try:
-        fcm_data = {str(k): str(v) for k, v in data.items()} if data else {}
-        
-        message = messaging.Message(
-            notification=messaging.Notification(
-                title=title,
-                body=body,
-            ),
-            data=fcm_data,
-            token=token,
-            # Add Android specific priority and channel
-            android=messaging.AndroidConfig(
-                priority='high',
-                notification=messaging.AndroidNotification(
-                    channel_id='default',  # Must match the channel in your React Native app
-                    sound='default',
-                    priority='max'
-                ),
-            ),
+        push_client.publish(
+            PushMessage(to=token, title=title, body=body, data=data, sound="default")
         )
-        response = messaging.send(message)
-        print(f"🚀 FCM Push sent: {response}")
+        print(f"🔔 Push sent to token: {token}")
     except Exception as e:
-        print(f"❌ FCM Push error: {e}")
-        
+        print(f"❌ Push error: {e}")
 
 # ----------------------- PUSH TOKEN UPDATE -----------------------
 
@@ -293,14 +269,14 @@ def update_push_token():
     try:
         data = request.json
         driver_id = data.get("driver_id")
-        fcm_token = data.get("fcm_token")
+        push_token = data.get("push_token")
 
-        if not driver_id or not fcm_token:
-            return jsonify({"success": False, "message": "Missing info"}), 400
+        if not driver_id or not push_token:
+            return jsonify({"success": False, "message": "Missing driver_id or token"}), 400
 
         result = drivers_collection.update_one(
             {"_id": ObjectId(driver_id)},
-            {"$set": {"fcm_token": fcm_token}}
+            {"$set": {"push_token": push_token}}
         )
 
         if result.matched_count == 0:
@@ -324,46 +300,59 @@ def internal_notify_driver():
     print(f"📡 Python received request for Order: {delivery_id}")
 
     # 1. Search for the order
+    delivery = None
     try:
         delivery = ordersCol.find_one({"_id": ObjectId(delivery_id)})
+        if not delivery:
+            delivery = ordersCol.find_one({"_id": delivery_id})
     except:
         delivery = ordersCol.find_one({"_id": delivery_id})
 
     if not delivery:
+        print(f"❌ Order {delivery_id} not found.")
         return jsonify({"success": False, "message": "Order not found"}), 404
 
-    # 2. Fetch Driver for FCM Token
-    try:
-        driver = drivers_collection.find_one({"_id": ObjectId(driver_id)})
-    except:
-        driver = drivers_collection.find_one({"_id": driver_id})
-    
-    # 3. Trigger Firebase Push
-    if driver and driver.get("fcm_token"):
-        token = driver["fcm_token"]
-        print(f"🔔 Sending FCM Push to driver: {driver.get('name')}")
-        send_fcm_push(
-            token=token,
-            title="New Delivery Assigned! 📦",
-            body=f"Pickup: {delivery.get('pickup', 'N/A')}\nPrice: {delivery.get('price', 'N/A')} ETB",
-            # This key MUST match what the React Native app looks for
-            data={"orderId": str(delivery_id)} 
-        )
-    else:
-        print(f"⚠️ FCM push skipped: No token for driver {driver_id}")
-
-    # 4. Serialize and Emit Socket
+    # 2. Serialize for JSON transmission
     def serialize_mongo(obj):
+        if isinstance(obj, list): return [serialize_mongo(item) for item in obj]
+        if isinstance(obj, dict): return {k: serialize_mongo(v) for k, v in obj.items()}
         if isinstance(obj, datetime): return obj.isoformat()
         if isinstance(obj, ObjectId): return str(obj)
-        if isinstance(obj, dict): return {k: serialize_mongo(v) for k, v in obj.items()}
-        if isinstance(obj, list): return [serialize_mongo(i) for i in obj]
         return obj
 
     cleaned_delivery = serialize_mongo(delivery)
-    socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
+
+    # --- PUSH NOTIFICATION LOGIC ---
+    driver = drivers_collection.find_one({"_id": ObjectId(driver_id)})
     
-    return jsonify({"success": True})
+    if driver and "push_token" in driver:
+        token = driver["push_token"]
+        print(f"🔔 Attempting Push to driver: {driver.get('name')} using token: {token[:15]}...")
+        
+        send_push_notification(
+            token=token,
+            title="New Delivery Request! 📦",
+            body=f"Pickup: {delivery.get('pickup')}\nPrice: {delivery.get('price')} ETB",
+            data={"orderId": str(delivery_id)}
+        )
+    else:
+        print(f"⚠️ No push_token found for driver {driver_id}. Skipping push.")
+    # -------------------------------
+
+    # 4. Emit via Socket.io
+    try:
+        print(f"📡 Attempting emit to room: {driver_id}")
+        # Targeted to driver
+        socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
+        # Broadcast (Optional test)
+        socketio.emit("new_delivery", cleaned_delivery) 
+        
+        print(f"🚀 SUCCESS: Data pushed to Socket Stack")
+        return jsonify({"success": True})
+    except Exception as e:
+        print(f"❌ Socket Error: {e}")
+        return jsonify({"success": False})
+        
     
 from bson import ObjectId
 
@@ -484,15 +473,6 @@ def update_driver_balance(driver_mongo_id):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
-
-
-
-
-
-
-
-
-
 
 
 
