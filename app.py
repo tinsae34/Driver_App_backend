@@ -46,6 +46,14 @@ otps_collection = db_drivers["otps"]
 
 push_client = PushClient()
 
+
+
+@socketio.on('join_driver')
+def on_join(driver_id):
+    if driver_id:
+        join_room(str(driver_id))
+        print(f"🚗 Driver {driver_id} has joined their private notification room.")
+        
 # ----------------------- DRIVER LOGIN BY ID -----------------------
 @app.post("/api/driver/login")
 def driver_login():
@@ -274,7 +282,7 @@ def send_fcm_push(token, title, body, data=None):
             android=messaging.AndroidConfig(
                 priority='high',
                 notification=messaging.AndroidNotification(
-                    channel_id='default',  # Must match the channel in your React Native app
+                    channel_id='high_priority_orders',  # Must match the channel in your React Native app
                     sound='default',
                     priority='max'
                 ),
@@ -498,6 +506,7 @@ def update_driver_balance(driver_mongo_id):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
