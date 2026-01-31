@@ -496,11 +496,27 @@ def update_driver_balance(driver_mongo_id):
         print(f"❌ Error updating balance: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
+
+
+@socketio.on('join_driver')
+def handle_join_driver(data):
+    driver_id = data.get('driver_id')
+    if driver_id:
+        join_room(driver_id)
+        print(f"📡 Socket: Driver {driver_id} joined their private room.")
+    else:
+        print("⚠️ Socket: Join attempt failed - no driver_id provided.")
+
+@socketio.on('disconnect')
+def handle_disconnect():
+    print("🔌 Socket: A driver disconnected.")
+    
         
 # ----------------------- RUN -----------------------
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
