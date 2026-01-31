@@ -274,7 +274,7 @@ def send_fcm_push(token, title, body, data=None):
             android=messaging.AndroidConfig(
                 priority='high',
                 notification=messaging.AndroidNotification(
-                    channel_id='default',  # Must match the channel in your React Native app
+                    channel_id='high_priority_orders',  # Must match the channel in your React Native app
                     sound='default',
                     priority='max'
                 ),
@@ -372,8 +372,7 @@ def internal_notify_driver():
         # Targeted to driver
         socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
          
-        # Broadcast (Optional test)
-        socketio.emit("new_delivery", cleaned_delivery) 
+        
         
         print(f"🚀 SUCCESS: Data pushed to Socket Stack")
         return jsonify({"success": True})
@@ -516,6 +515,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
