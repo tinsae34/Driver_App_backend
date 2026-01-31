@@ -256,11 +256,14 @@ def verify_otp():
         }
     })
     
+from firebase_admin import messaging
+
 def send_fcm_push(token, title, body, data=None):
     if not token:
         return
     
     try:
+        # Ensure all data values are strings for FCM
         fcm_data = {str(k): str(v) for k, v in data.items()} if data else {}
         
         message = messaging.Message(
@@ -270,11 +273,10 @@ def send_fcm_push(token, title, body, data=None):
             ),
             data=fcm_data,
             token=token,
-            # Add Android specific priority and channel
             android=messaging.AndroidConfig(
                 priority='high',
                 notification=messaging.AndroidNotification(
-                    channel_id='high_priority_orders',  # Must match the channel in your React Native app
+                    channel_id='high_priority_orders',
                     sound='default',
                     priority='max'
                 ),
@@ -282,8 +284,19 @@ def send_fcm_push(token, title, body, data=None):
         )
         response = messaging.send(message)
         print(f"🚀 FCM Push sent: {response}")
+
+    # ERROR: The token has expired or the app was uninstalled
+    except messaging.UnregisteredError:
+        print(f"⚠️ Token expired/uninstalled. Deleting invalid token from DB...")
+        drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
+
+    # ERROR: The token belongs to a different Firebase Project
+    except messaging.SenderIdMismatchError:
+        print(f"❌ Project mismatch. Deleting invalid token from DB...")
+        drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
+
     except Exception as e:
-        print(f"❌ FCM Push error: {e}")
+        print(f"❌ General FCM Push error: {e}")
 
 # ----------------------- PUSH TOKEN UPDATE -----------------------
 
@@ -515,6 +528,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
