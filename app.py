@@ -371,8 +371,7 @@ def internal_notify_driver():
         print(f"📡 Attempting emit to room: {driver_id}")
         # Targeted to driver
         socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
-        # Broadcast (Optional test)
-        socketio.emit("new_delivery", cleaned_delivery) 
+         
         
         print(f"🚀 SUCCESS: Data pushed to Socket Stack")
         return jsonify({"success": True})
@@ -500,6 +499,7 @@ def update_driver_balance(driver_mongo_id):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
