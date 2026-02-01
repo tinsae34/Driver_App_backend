@@ -259,31 +259,31 @@ def verify_otp():
 from firebase_admin import messaging
 
 def send_fcm_push(token, title, body, data=None):
-    if not token:
-        return
+    if not token: return
     
     try:
-        # Ensure all data values are strings for FCM
         fcm_data = {str(k): str(v) for k, v in data.items()} if data else {}
         
         message = messaging.Message(
-            notification=messaging.Notification(
-                title=title,
-                body=body,
-            ),
-            data=fcm_data,
             token=token,
+            notification=messaging.Notification(title=title, body=body),
+            data=fcm_data,
             android=messaging.AndroidConfig(
-                priority='high',
+                priority='high',        # Priority 1: High for FCM Delivery
+                ttl=0,                  # Priority 2: 0 means "deliver now or fail" (best for drivers)
                 notification=messaging.AndroidNotification(
                     channel_id='high_priority_orders',
-                    sound='default',
-                    priority='max'
+                    priority='max',     # Priority 3: Max for Android UI (Heads-up)
+                    default_sound=True,
+                    sticky=True,        # Keeps the notification from being swiped easily
+                    visibility='public' # Show on lock screen
                 ),
             ),
         )
         response = messaging.send(message)
         print(f"🚀 FCM Push sent: {response}")
+    except Exception as e:
+        print(f"❌ FCM Error: {e}")
 
     # ERROR: The token has expired or the app was uninstalled
     except messaging.UnregisteredError:
@@ -528,6 +528,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
