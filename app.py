@@ -365,7 +365,6 @@ def internal_notify_driver():
         driver = drivers_collection.find_one({"_id": driver_id})
     
     # 3. Trigger Firebase Push
-    # Inside internal_notify_driver
     if driver and driver.get("fcm_token"):
         token = driver["fcm_token"]
         
@@ -538,6 +537,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
