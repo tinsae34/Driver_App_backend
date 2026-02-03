@@ -365,15 +365,25 @@ def internal_notify_driver():
         driver = drivers_collection.find_one({"_id": driver_id})
     
     # 3. Trigger Firebase Push
+    # Inside internal_notify_driver
     if driver and driver.get("fcm_token"):
         token = driver["fcm_token"]
-        print(f"🔔 Sending FCM Push to driver: {driver.get('name')}")
+        
+        # Prepare a flat dictionary for FCM (Firebase only likes strings in the data payload)
+        push_data = {
+            "orderId": str(delivery_id),
+            "pickup": str(delivery.get('pickup', '')),
+            "dropoff": str(delivery.get('dropoff', '')),
+            "price": str(delivery.get('price', '')),
+            "item_description": str(delivery.get('item_description', '')),
+            "type": "NEW_ORDER" # Help the app identify what kind of push this is
+        }
+    
         send_fcm_push(
             token=token,
-            title="New Delivery Assigned! 📦",
-            body=f"Pickup: {delivery.get('pickup', 'N/A')}\nPrice: {delivery.get('price', 'N/A')} ETB",
-            # This key MUST match what the React Native app looks for
-            data={"orderId": str(delivery_id)} 
+            title="New Request! 📦",
+            body=f"From: {push_data['pickup']}",
+            data=push_data 
         )
     else:
         print(f"⚠️ FCM push skipped: No token for driver {driver_id}")
@@ -528,6 +538,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
