@@ -371,7 +371,7 @@ def internal_notify_driver():
         # Prepare a flat dictionary for FCM (Firebase only likes strings in the data payload)
         push_data = {
             "orderId": str(delivery_id),
-           
+            "_id": str(delivery_id),
             "pickup": str(delivery.get('pickup', '')),
             "dropoff": str(delivery.get('dropoff', '')),
             "price": str(delivery.get('price', '')),
@@ -538,6 +538,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
