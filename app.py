@@ -288,7 +288,7 @@ def send_fcm_push(token, title, body, data=None):
                     sticky=True,
 
                     # 🔥🔥 THIS IS THE KEY 🔥🔥
-                    category='call',
+                   
                     full_screen_intent=True
                 )
             ),
@@ -562,6 +562,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
