@@ -258,43 +258,41 @@ def verify_otp():
     
 from firebase_admin import messaging
 
-from firebase_admin import messaging
-
 def send_fcm_push(token, title, body, data=None):
-    if not token: 
+    if not token:
         return
-    
-    try:
-        # 1. Prepare Data Payload
-        # All values must be strings. 
-        # We add 'category' here because Expo looks at the DATA payload 
-        # to trigger the 'ACCEPT/DECLINE' buttons.
-        fcm_data = {str(k): str(v) for k, v in data.items()} if data else {}
-        fcm_data["category"] = "incoming_delivery" 
 
-        # 2. Build the Message
+    try:
+        # Firebase DATA payload MUST be strings
+        fcm_data = {str(k): str(v) for k, v in data.items()} if data else {}
+
         message = messaging.Message(
             token=token,
-            # Top-level notification for basic banner display
+
+            # Required for notification display
             notification=messaging.Notification(
                 title=title,
                 body=body
             ),
+
             data=fcm_data,
+
             android=messaging.AndroidConfig(
-                priority='high', # Priority 1: High for background delivery
-                ttl=0,           # Priority 2: 0 = Deliver immediately
+                priority='high',
+                ttl=0,
                 notification=messaging.AndroidNotification(
-                    channel_id='high_priority_orders', # Matches React Native channel
-                    priority='max',                    # Priority 3: Max for Heads-up UI
+                    channel_id='high_priority_orders',
+                    priority='max',
+                    visibility='public',
                     default_sound=True,
                     sticky=True,
-                    visibility='public',
-                    # click_action helps Android route the tap to your category logic
-                    click_action='incoming_delivery'
-                ),
+
+                    # 🔥🔥 THIS IS THE KEY 🔥🔥
+                    category='call',
+                    full_screen_intent=True
+                )
             ),
-            # iOS specific configuration (Optional but recommended)
+
             apns=messaging.APNSConfig(
                 payload=messaging.APNSPayload(
                     aps=messaging.Aps(
@@ -306,26 +304,18 @@ def send_fcm_push(token, title, body, data=None):
             )
         )
 
-        # 3. Send the message
         response = messaging.send(message)
-        print(f"🚀 FCM Push sent successfully: {response}")
+        print(f"🚀 FCM push sent: {response}")
 
-    # --- ERROR HANDLING (Specific to General) ---
-    
-    # 1. Token is no longer valid (app uninstalled/token rotated)
     except messaging.UnregisteredError:
-        print(f"⚠️ Token expired/uninstalled. Cleaning up DB...")
-        # Replace 'drivers_collection' with your actual DB variable
-        # drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
+        print("⚠️ Token expired / app uninstalled")
 
-    # 2. Token belongs to a different Firebase project
     except messaging.SenderIdMismatchError:
-        print(f"❌ Project mismatch. Token invalid for this Sender ID.")
-        # drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
+        print("❌ Firebase project mismatch")
 
-    # 3. All other Firebase/Network errors
     except Exception as e:
-        print(f"❌ General FCM Push error: {e}")
+        print(f"❌ FCM error: {e}")
+
 
 # ----------------------- PUSH TOKEN UPDATE -----------------------
 
@@ -572,6 +562,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
