@@ -258,40 +258,72 @@ def verify_otp():
     
 from firebase_admin import messaging
 
+from firebase_admin import messaging
+
 def send_fcm_push(token, title, body, data=None):
-    if not token: return
+    if not token: 
+        return
     
     try:
-        # Ensure all data values are strings for FCM
+        # 1. Prepare Data Payload
+        # All values must be strings. 
+        # We add 'category' here because Expo looks at the DATA payload 
+        # to trigger the 'ACCEPT/DECLINE' buttons.
         fcm_data = {str(k): str(v) for k, v in data.items()} if data else {}
-        
+        fcm_data["category"] = "incoming_delivery" 
+
+        # 2. Build the Message
         message = messaging.Message(
             token=token,
-            # 'notification' ensures the banner shows up
-            notification=messaging.Notification(title=title, body=body),
+            # Top-level notification for basic banner display
+            notification=messaging.Notification(
+                title=title,
+                body=body
+            ),
             data=fcm_data,
             android=messaging.AndroidConfig(
-                priority='high', # Critical for background wake-up
-                ttl=0,           # Deliver immediately
+                priority='high', # Priority 1: High for background delivery
+                ttl=0,           # Priority 2: 0 = Deliver immediately
                 notification=messaging.AndroidNotification(
-                    channel_id='high_priority_orders',
-                    priority='max',
+                    channel_id='high_priority_orders', # Matches React Native channel
+                    priority='max',                    # Priority 3: Max for Heads-up UI
                     default_sound=True,
                     sticky=True,
                     visibility='public',
-                    # --- ADD THESE TWO LINES ---
-                    category='incoming_delivery', # Matches Expo category
-                    full_screen_intent=True       # Forces the screen to wake/open app
-                    # ---------------------------
+                    # click_action helps Android route the tap to your category logic
+                    click_action='incoming_delivery'
                 ),
             ),
+            # iOS specific configuration (Optional but recommended)
+            apns=messaging.APNSConfig(
+                payload=messaging.APNSPayload(
+                    aps=messaging.Aps(
+                        category='incoming_delivery',
+                        sound='default',
+                        content_available=True
+                    )
+                )
+            )
         )
-        response = messaging.send(message)
-        print(f"🚀 High-Priority FCM Push sent: {response}")
 
+        # 3. Send the message
+        response = messaging.send(message)
+        print(f"🚀 FCM Push sent successfully: {response}")
+
+    # --- ERROR HANDLING (Specific to General) ---
+    
+    # 1. Token is no longer valid (app uninstalled/token rotated)
     except messaging.UnregisteredError:
-        print(f"⚠️ Token expired/uninstalled. Deleting invalid token from DB...")
-        drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
+        print(f"⚠️ Token expired/uninstalled. Cleaning up DB...")
+        # Replace 'drivers_collection' with your actual DB variable
+        # drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
+
+    # 2. Token belongs to a different Firebase project
+    except messaging.SenderIdMismatchError:
+        print(f"❌ Project mismatch. Token invalid for this Sender ID.")
+        # drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
+
+    # 3. All other Firebase/Network errors
     except Exception as e:
         print(f"❌ General FCM Push error: {e}")
 
@@ -540,6 +572,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
