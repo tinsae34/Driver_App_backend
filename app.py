@@ -420,7 +420,11 @@ def accept_order(order_id):
     try:
         data = request.json
         driver_id = data.get("driver_id")
-        
+
+        # VALIDATION: Check if order_id is a valid MongoDB ObjectId
+        if not ObjectId.is_valid(order_id):
+            print(f"⚠️ Blocked invalid Accept attempt: {order_id}")
+            return jsonify({"success": False, "message": "Invalid Order ID format"}), 400
 
         forced_now = get_forced_local_time()
 
@@ -437,14 +441,15 @@ def accept_order(order_id):
 
         if update_result.modified_count > 0:
             socketio.emit('order_status_updated', {
-                "order_id": str(order_id),  
+                "_id": str(order_id), # Consistent with React Native side
+                "order_id": str(order_id),
                 "assigned_driver_id": driver_id, 
                 "status": "accepted",
                 "accepted_at": forced_now.isoformat() 
             })
             return jsonify({"success": True})
             
-        return jsonify({"success": False, "message": "Update failed"}), 400
+        return jsonify({"success": False, "message": "Order already taken or not found"}), 400
     except Exception as e:
         print(f"Accept Order Error: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
@@ -534,6 +539,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
