@@ -269,28 +269,24 @@ def send_fcm_push(token, title, body, data=None):
             notification=messaging.Notification(title=title, body=body),
             data=fcm_data,
             android=messaging.AndroidConfig(
-                priority='high',        # Priority 1: High for FCM Delivery
-                ttl=0,                  # Priority 2: 0 means "deliver now or fail" (best for drivers)
+                priority='high',
+                ttl=0,
                 notification=messaging.AndroidNotification(
                     channel_id='high_priority_orders',
-                    priority='max',     # Priority 3: Max for Android UI (Heads-up)
+                    priority='max',
                     default_sound=True,
-                    sticky=True,        # Keeps the notification from being swiped easily
-                    visibility='public' # Show on lock screen
+                    sticky=True,
+                    visibility='public'
                 ),
             ),
         )
         response = messaging.send(message)
         print(f"🚀 FCM Push sent: {response}")
-    except Exception as e:
-        print(f"❌ FCM Error: {e}")
 
-    # ERROR: The token has expired or the app was uninstalled
     except messaging.UnregisteredError:
         print(f"⚠️ Token expired/uninstalled. Deleting invalid token from DB...")
         drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
 
-    # ERROR: The token belongs to a different Firebase Project
     except messaging.SenderIdMismatchError:
         print(f"❌ Project mismatch. Deleting invalid token from DB...")
         drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
@@ -538,6 +534,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
