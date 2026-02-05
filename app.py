@@ -226,8 +226,7 @@ def verify_otp():
     if str(record["otp"]) != str(otp_input):
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
 
-    # 3. Update driver: remove old fcm_token and set expo_push_token
-    update_data = {"fcm_token": None}  # remove FCM
+
     if expo_push_token:
         update_data["expo_push_token"] = expo_push_token
 
@@ -519,6 +518,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
