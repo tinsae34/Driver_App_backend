@@ -256,43 +256,21 @@ def verify_otp():
         }
     })
     
-from firebase_admin import messaging
-
-def send_fcm_push(token, title, body, data=None):
-    if not token: return
-    
+def send_expo_push(expo_token, title, body, data=None):
     try:
-        fcm_data = {str(k): str(v) for k, v in data.items()} if data else {}
-        
-        message = messaging.Message(
-            token=token,
-            notification=messaging.Notification(title=title, body=body),
-            data=fcm_data,
-            android=messaging.AndroidConfig(
-                priority='high',
-                ttl=0,
-                notification=messaging.AndroidNotification(
-                    channel_id='high_priority_orders',
-                    priority='max',
-                    default_sound=True,
-                    sticky=True,
-                    visibility='public'
-                ),
-            ),
+        message = PushMessage(
+            to=expo_token,
+            title=title,
+            body=body,
+            sound="default",
+            priority="high",
+            channel_id="high_priority_orders",
+            data=data or {}
         )
-        response = messaging.send(message)
-        print(f"🚀 FCM Push sent: {response}")
-
-    except messaging.UnregisteredError:
-        print(f"⚠️ Token expired/uninstalled. Deleting invalid token from DB...")
-        drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
-
-    except messaging.SenderIdMismatchError:
-        print(f"❌ Project mismatch. Deleting invalid token from DB...")
-        drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
-
+        response = push_client.publish(message)
+        print("🚀 Expo push sent:", response)
     except Exception as e:
-        print(f"❌ General FCM Push error: {e}")
+        print("❌ Expo push error:", e)
 
 # ----------------------- PUSH TOKEN UPDATE -----------------------
 
@@ -301,14 +279,14 @@ def update_push_token():
     try:
         data = request.json
         driver_id = data.get("driver_id")
-        fcm_token = data.get("fcm_token")
+        expo_push_token = data.get("expo_push_token")
 
-        if not driver_id or not fcm_token:
+        if not driver_id or not expo_push_token:
             return jsonify({"success": False, "message": "Missing info"}), 400
 
         result = drivers_collection.update_one(
             {"_id": ObjectId(driver_id)},
-            {"$set": {"fcm_token": fcm_token}}
+            {"$set": {"expo_push_token": expo_push_token}}
         )
 
         if result.matched_count == 0:
@@ -361,28 +339,20 @@ def internal_notify_driver():
         driver = drivers_collection.find_one({"_id": driver_id})
     
     # 3. Trigger Firebase Push
-    if driver and driver.get("fcm_token"):
-        token = driver["fcm_token"]
-        
-        # Prepare a flat dictionary for FCM (Firebase only likes strings in the data payload)
-        push_data = {
-            "orderId": str(delivery_id),
-            "_id": str(delivery_id),
-            "pickup": str(delivery.get('pickup', '')),
-            "dropoff": str(delivery.get('dropoff', '')),
-            "price": str(delivery.get('price', '')),
-            "item_description": str(delivery.get('item_description', '')),
-            "type": "NEW_ORDER" # Help the app identify what kind of push this is
-        }
-    
-        send_fcm_push(
-            token=token,
+    # 3. Trigger Expo Push
+    if driver and driver.get("expo_push_token"):
+        send_expo_push(
+            expo_token=driver["expo_push_token"],
             title="New Request! 📦",
-            body=f"From: {push_data['pickup']}",
-            data=push_data 
+            body=f"From: {delivery.get('pickup', '')}",
+            data={
+                "orderId": str(delivery_id),
+                "type": "NEW_ORDER"
+            }
         )
     else:
-        print(f"⚠️ FCM push skipped: No token for driver {driver_id}")
+        print(f"⚠️ Expo push skipped: No token for driver {driver_id}")
+
     # -------------------------------
 
     # 4. Emit via Socket.io
@@ -539,6 +509,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
