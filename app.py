@@ -223,7 +223,6 @@ def verify_otp():
     data = request.json
     phone_raw = data.get("phone")
     otp_input = data.get("otp")
-    expo_push_token = data.get("expo_push_token")  # Expo token
 
     if not phone_raw or not otp_input:
         return jsonify({"success": False, "message": "Phone and OTP required"}), 400
@@ -241,12 +240,12 @@ def verify_otp():
     if str(record["otp"]) != str(otp_input):
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
 
-    # 3. Define update_data here (must exist before use)
-    update_data = {"fcm_token": None}  # remove old FCM
-    if expo_push_token and expo_push_token.startswith("ExponentPushToken["):
-        update_data["expo_push_token"] = expo_push_token
+    # 3. Generate a new Expo token (simulate or real, here we just generate a placeholder)
+    new_expo_token = f"ExponentPushToken[{random.randint(100000, 999999)}]"
 
-    # 4. Update driver in DB
+    # 4. Update driver: remove old FCM token, set new Expo token
+    update_data = {"fcm_token": None, "expo_push_token": new_expo_token}
+
     driver = drivers_collection.find_one_and_update(
         {"phone": phone},
         {"$set": update_data},
@@ -260,13 +259,12 @@ def verify_otp():
     otps_collection.delete_one({"_id": record["_id"]})
 
     # 6. Send Expo confirmation push
-    if expo_push_token:
-        send_expo_push(
-            expo_token=expo_push_token,
-            title="✅ Login Successful",
-            body=f"Welcome back, {driver.get('name')}!",
-            data={"type": "LOGIN_SUCCESS"}
-        )
+    send_expo_push(
+        expo_token=new_expo_token,
+        title="✅ Login Successful",
+        body=f"Welcome back, {driver.get('name')}!",
+        data={"type": "LOGIN_SUCCESS"}
+    )
 
     # 7. Response
     return jsonify({
@@ -276,9 +274,10 @@ def verify_otp():
             "name": driver.get("name"),
             "phone": driver.get("phone"),
             "vehicle_plate": driver.get("vehicle_plate"),
-            "expo_push_token": driver.get("expo_push_token")
+            "expo_push_token": new_expo_token
         }
     })
+
 
     
 def send_expo_push(expo_token, title, body, data=None):
@@ -534,6 +533,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
