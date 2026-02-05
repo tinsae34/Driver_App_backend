@@ -262,36 +262,35 @@ def send_fcm_push(token, title, body, data=None):
     if not token: return
     
     try:
-        # Ensure all data values are strings for FCM
         fcm_data = {str(k): str(v) for k, v in data.items()} if data else {}
         
         message = messaging.Message(
             token=token,
-            # 'notification' ensures the banner shows up
             notification=messaging.Notification(title=title, body=body),
             data=fcm_data,
             android=messaging.AndroidConfig(
-                priority='high', # Critical for background wake-up
-                ttl=0,           # Deliver immediately
+                priority='high',
+                ttl=0,
                 notification=messaging.AndroidNotification(
                     channel_id='high_priority_orders',
                     priority='max',
                     default_sound=True,
                     sticky=True,
-                    visibility='public',
-                    # --- ADD THESE TWO LINES ---
-                    category='incoming_delivery', # Matches Expo category
-                    full_screen_intent=True       # Forces the screen to wake/open app
-                    # ---------------------------
+                    visibility='public'
                 ),
             ),
         )
         response = messaging.send(message)
-        print(f"🚀 High-Priority FCM Push sent: {response}")
+        print(f"🚀 FCM Push sent: {response}")
 
     except messaging.UnregisteredError:
         print(f"⚠️ Token expired/uninstalled. Deleting invalid token from DB...")
         drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
+
+    except messaging.SenderIdMismatchError:
+        print(f"❌ Project mismatch. Deleting invalid token from DB...")
+        drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
+
     except Exception as e:
         print(f"❌ General FCM Push error: {e}")
 
@@ -540,7 +539,6 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
-
 
 
 
