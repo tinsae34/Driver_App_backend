@@ -208,7 +208,7 @@ def verify_otp():
     data = request.json
     phone_raw = data.get("phone")
     otp_input = data.get("otp")
-    expo_push_token = data.get("expo_push_token")  # Replace FCM with Expo token
+    expo_push_token = data.get("expo_push_token")  # Expo token
 
     if not phone_raw or not otp_input:
         return jsonify({"success": False, "message": "Phone and OTP required"}), 400
@@ -226,10 +226,12 @@ def verify_otp():
     if str(record["otp"]) != str(otp_input):
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
 
-
-    if expo_push_token:
+    # 3. Define update_data here (must exist before use)
+    update_data = {"fcm_token": None}  # remove old FCM
+    if expo_push_token and expo_push_token.startswith("ExponentPushToken["):
         update_data["expo_push_token"] = expo_push_token
 
+    # 4. Update driver in DB
     driver = drivers_collection.find_one_and_update(
         {"phone": phone},
         {"$set": update_data},
@@ -239,10 +241,10 @@ def verify_otp():
     if not driver:
         return jsonify({"success": False, "message": "Driver not found"}), 404
 
-    # 4. Delete used OTP
+    # 5. Delete used OTP
     otps_collection.delete_one({"_id": record["_id"]})
 
-    # 5. Send Expo confirmation push
+    # 6. Send Expo confirmation push
     if expo_push_token:
         send_expo_push(
             expo_token=expo_push_token,
@@ -251,7 +253,7 @@ def verify_otp():
             data={"type": "LOGIN_SUCCESS"}
         )
 
-    # 6. Response
+    # 7. Response
     return jsonify({
         "success": True,
         "driver": {
@@ -262,7 +264,6 @@ def verify_otp():
             "expo_push_token": driver.get("expo_push_token")
         }
     })
-
 
     
 def send_expo_push(expo_token, title, body, data=None):
@@ -518,6 +519,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
