@@ -259,61 +259,41 @@ def verify_otp():
 from firebase_admin import messaging
 
 def send_fcm_push(token, title, body, data=None):
-    if not token:
-        return
-
+    if not token: return
+    
     try:
-        # Firebase DATA payload MUST be strings
+        # Ensure all data values are strings for FCM
         fcm_data = {str(k): str(v) for k, v in data.items()} if data else {}
-
+        
         message = messaging.Message(
             token=token,
-
-            # Required for notification display
-            notification=messaging.Notification(
-                title=title,
-                body=body
-            ),
-
+            # 'notification' ensures the banner shows up
+            notification=messaging.Notification(title=title, body=body),
             data=fcm_data,
-
             android=messaging.AndroidConfig(
-                priority='high',
-                ttl=0,
+                priority='high', # Critical for background wake-up
+                ttl=0,           # Deliver immediately
                 notification=messaging.AndroidNotification(
                     channel_id='high_priority_orders',
                     priority='max',
-                    visibility='public',
                     default_sound=True,
                     sticky=True,
-
-                    
-                )
+                    visibility='public',
+                    # --- ADD THESE TWO LINES ---
+                    category='incoming_delivery', # Matches Expo category
+                    full_screen_intent=True       # Forces the screen to wake/open app
+                    # ---------------------------
+                ),
             ),
-
-            apns=messaging.APNSConfig(
-                payload=messaging.APNSPayload(
-                    aps=messaging.Aps(
-                        category='incoming_delivery',
-                        sound='default',
-                        content_available=True
-                    )
-                )
-            )
         )
-
         response = messaging.send(message)
-        print(f"🚀 FCM push sent: {response}")
+        print(f"🚀 High-Priority FCM Push sent: {response}")
 
     except messaging.UnregisteredError:
-        print("⚠️ Token expired / app uninstalled")
-
-    except messaging.SenderIdMismatchError:
-        print("❌ Firebase project mismatch")
-
+        print(f"⚠️ Token expired/uninstalled. Deleting invalid token from DB...")
+        drivers_collection.update_one({"fcm_token": token}, {"$unset": {"fcm_token": ""}})
     except Exception as e:
-        print(f"❌ FCM error: {e}")
-
+        print(f"❌ General FCM Push error: {e}")
 
 # ----------------------- PUSH TOKEN UPDATE -----------------------
 
@@ -560,11 +540,6 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
-
-
-
-
-
 
 
 
