@@ -205,56 +205,71 @@ def send_otp():
 
 @app.post("/api/driver/verify_otp")
 def verify_otp():
-    data = request.json
+    data = request.get_json(force=True, silent=True)
+    if not data:
+        return jsonify({"success": False, "message": "Invalid JSON body"}), 400
+
     phone_raw = data.get("phone")
     otp_input = data.get("otp")
-    fcm_token = data.get("fcm_token")
 
     if not phone_raw or not otp_input:
         return jsonify({"success": False, "message": "Phone and OTP required"}), 400
 
     phone = normalize_eth_phone(phone_raw)
-    
-    # 1. Check OTP record
+    if not phone:
+        return jsonify({"success": False, "message": "Invalid phone number"}), 400
+
+    # 1️⃣ Check OTP record
     record = otps_collection.find_one({"phone": phone})
     if not record:
         return jsonify({"success": False, "message": "OTP not found"}), 404
 
-    # 2. Validation Logic
-    if datetime.utcnow() > record["expires_at"]:
+    # 2️⃣ Validate OTP
+    expires_at = record["expires_at"]
+    if isinstance(expires_at, str):
+        from dateutil.parser import parse
+        expires_at = parse(expires_at)
+
+    if datetime.utcnow() > expires_at:
         return jsonify({"success": False, "message": "OTP expired"}), 400
 
     if str(record["otp"]) != str(otp_input):
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
 
-    # 3. Update Driver & Sync Token (Single Step)
-    update_data = {}
-    if fcm_token:
-        update_data["fcm_token"] = fcm_token
-
-    driver = drivers_collection.find_one_and_update(
-        {"phone": phone},
-        {"$set": update_data},
-        return_document=True # Returns the updated document
-    )
-
+    # 3️⃣ Find & update driver (no FCM)
+    driver = drivers_collection.find_one({"phone": phone})
     if not driver:
         return jsonify({"success": False, "message": "Driver not found"}), 404
 
-    # 4. Cleanup: Delete used OTP
+    # 4️⃣ Cleanup OTP
     otps_collection.delete_one({"_id": record["_id"]})
 
-    # 5. Response
+    # 5️⃣ Send Expo push notification confirming login
+    if driver.get("expo_push_token"):
+        try:
+            send_expo_push(
+                expo_token=driver["expo_push_token"],
+                title="Login Successful ✅",
+                body=f"Hello {driver.get('name', 'Driver')}, your OTP has been verified.",
+                data={"type": "OTP_VERIFIED", "driver_id": str(driver["_id"])}
+            )
+            print(f"🚀 Expo push sent to driver {driver['_id']}")
+        except Exception as e:
+            print(f"❌ Failed to send Expo push: {e}")
+
+    # 6️⃣ Respond
+    driver["_id"] = str(driver["_id"])
     return jsonify({
         "success": True,
         "driver": {
-            "mongodb_id": str(driver["_id"]),
+            "mongodb_id": driver["_id"],
             "name": driver.get("name"),
             "phone": driver.get("phone"),
             "vehicle_plate": driver.get("vehicle_plate"),
-            "fcm_token": driver.get("fcm_token")
+            "expo_push_token": driver.get("expo_push_token")
         }
     })
+
     
 def send_expo_push(expo_token, title, body, data=None):
     try:
@@ -509,6 +524,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
