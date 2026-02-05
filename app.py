@@ -51,6 +51,8 @@ push_client = PushClient()
 def driver_login():
     data = request.json
     driver_id = data.get("driver_id")
+    expo_push_token = data.get("expo_push_token")  # Accept Expo token
+
     if not driver_id:
         return jsonify({"success": False, "message": "Driver ID required"}), 400
 
@@ -58,7 +60,19 @@ def driver_login():
     if not driver:
         return jsonify({"success": False, "message": "Invalid driver ID"}), 404
 
+    # Remove old FCM token and save Expo token
+    update_data = {"fcm_token": None}
+    if expo_push_token:
+        update_data["expo_push_token"] = expo_push_token
+
+    driver = drivers_collection.find_one_and_update(
+        {"id": driver_id},
+        {"$set": update_data},
+        return_document=True
+    )
+
     driver["_id"] = str(driver["_id"])
+
     return jsonify({
         "success": True,
         "driver": {
@@ -66,7 +80,8 @@ def driver_login():
             "mongodb_id": driver["_id"],
             "name": driver["name"],
             "phone": driver["phone"],
-            "vehicle_plate": driver["vehicle_plate"]
+            "vehicle_plate": driver["vehicle_plate"],
+            "expo_push_token": driver.get("expo_push_token")  # include saved token
         }
     })
 
@@ -519,6 +534,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
