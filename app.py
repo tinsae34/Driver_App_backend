@@ -66,9 +66,12 @@ def send_fcm_push(fcm_token, title, body, data=None):
         print("❌ FCM push error:", e)
 
 def validate_fcm_token(fcm_token):
-    """Validate FCM token before saving in DB."""
+    """Validate FCM token before saving."""
     try:
-        message = messaging.Message(token=fcm_token)
+        message = messaging.Message(
+            notification=messaging.Notification(title="Test", body="Validation"),
+            token=fcm_token
+        )
         messaging.send(message, dry_run=True)
         return True
     except (messaging.UnregisteredError, messaging.InvalidArgumentError):
@@ -76,6 +79,7 @@ def validate_fcm_token(fcm_token):
     except Exception as e:
         print("❌ Error validating FCM token:", e)
         return False
+
 
 def save_driver_fcm_token(driver_filter, fcm_token):
     """Validate and save FCM token to driver DB."""
@@ -123,7 +127,7 @@ def driver_login():
             "vehicle_plate": driver["vehicle_plate"],
             "fcm_token": driver.get("fcm_token")
         }
-        )
+    })
 
 # ----------------------- DRIVER DELIVERY STATS -----------------------
 @app.get("/api/driver/<driver_mongo_id>/stats")
@@ -546,6 +550,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
