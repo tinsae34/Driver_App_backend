@@ -123,7 +123,7 @@ def driver_login():
             "vehicle_plate": driver["vehicle_plate"],
             "fcm_token": driver.get("fcm_token")
         }
-    }
+        )
 
 # ----------------------- DRIVER DELIVERY STATS -----------------------
 @app.get("/api/driver/<driver_mongo_id>/stats")
@@ -546,6 +546,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
