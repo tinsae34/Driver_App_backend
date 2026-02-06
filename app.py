@@ -55,23 +55,6 @@ def normalize_eth_phone(phone: str):
         return phone
     else:
         return None
-def serialize_delivery(delivery):
-    """Convert MongoDB delivery document to JSON-safe dict for frontend."""
-    if not delivery:
-        return {}
-    return {
-        "_id": str(delivery.get("_id")),
-        "pickup": delivery.get("pickup", ""),
-        "dropoff": delivery.get("dropoff", ""),
-        "price": delivery.get("price", 0),
-        "status": delivery.get("status", ""),
-        "assigned_driver_id": delivery.get("assigned_driver_id", ""),
-        "createdAt": delivery.get("createdAt").isoformat() if delivery.get("createdAt") else None,
-        "assigned_at": delivery.get("assigned_at").isoformat() if delivery.get("assigned_at") else None,
-        "accepted_at": delivery.get("accepted_at").isoformat() if delivery.get("accepted_at") else None,
-        "completed_at": delivery.get("completed_at").isoformat() if delivery.get("completed_at") else None,
-        # Add any other fields your frontend needs
-    }
 
 # ----------------------- FCM PUSH -----------------------
 def send_fcm_push_safe(fcm_token, title, body, data=None):
@@ -195,14 +178,10 @@ def assign_delivery():
         return jsonify({"success": False, "message": "Delivery not found"}), 404
 
     delivery = ordersCol.find_one({"_id": delivery_oid})
-    cleaned_delivery = serialize_delivery(delivery)
+    delivery["_id"] = str(delivery["_id"])
 
-    # Emit to driver room
-    socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
-    print(f"🚀 Socket: new_delivery sent to driver {driver_id}")
-
-    return jsonify({"success": True, "delivery": cleaned_delivery})
-
+    socketio.emit("new_delivery", delivery, room=driver_id)
+    return jsonify({"success": True, "delivery": delivery})
 
 @app.get("/api/driver/<driver_mongo_id>/deliveries")
 def driver_deliveries(driver_mongo_id):
@@ -317,8 +296,7 @@ def internal_notify_driver():
     driver_id = str(data.get("driver_id", "")).strip()
     delivery_id = str(data.get("delivery_id", "")).strip()
     
-    if not driver_id or not delivery_id:
-        return jsonify({"success": False, "message": "Missing driver_id or delivery_id"}), 400
+    print(f"📡 Python received request for Order: {delivery_id}")
 
     try:
         delivery = ordersCol.find_one({"_id": ObjectId(delivery_id)}) or ordersCol.find_one({"_id": delivery_id})
@@ -326,24 +304,26 @@ def internal_notify_driver():
         delivery = ordersCol.find_one({"_id": delivery_id})
 
     if not delivery:
+        print(f"❌ Order {delivery_id} not found.")
         return jsonify({"success": False, "message": "Order not found"}), 404
 
-    cleaned_delivery = serialize_delivery(delivery)
+    def serialize_mongo(obj):
+        if isinstance(obj, list): return [serialize_mongo(item) for item in obj]
+        if isinstance(obj, dict): return {k: serialize_mongo(v) for k, v in obj.items()}
+        if isinstance(obj, datetime): return obj.isoformat()
+        if isinstance(obj, ObjectId): return str(obj)
+        return obj
+
+    cleaned_delivery = serialize_mongo(delivery)
 
     driver = drivers_collection.find_one({"_id": ObjectId(driver_id)}) or drivers_collection.find_one({"_id": driver_id})
     if driver and driver.get("fcm_token"):
-        send_fcm_push_safe(
-            driver["fcm_token"],
-            "New Request! 📦",
-            f"Pickup: {delivery.get('pickup', '')}",
-            {"orderId": str(delivery_id), "type": "NEW_ORDER"}
-        )
+        send_fcm_push_safe(driver["fcm_token"], "New Request! 📦", f"Pickup: {delivery.get('pickup', '')}", {"orderId": str(delivery_id), "type": "NEW_ORDER"})
     else:
         print(f"⚠️ FCM push skipped: No token for driver {driver_id}")
 
     socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
-    print(f"🚀 Socket: new_delivery sent to driver {driver_id} (internal notify)")
-
+    print(f"🚀 SUCCESS: Data pushed to Socket Stack")
     return jsonify({"success": True})
 
 # ----------------------- ACCEPT ORDER -----------------------
@@ -438,4 +418,3 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
-
