@@ -60,16 +60,13 @@ def driver_login():
     if not driver:
         return jsonify({"success": False, "message": "Invalid driver ID"}), 404
 
-    # Update FCM token, remove old Expo token
-    update_data = {"expo_push_token": None}
+    # Update FCM token if provided
     if fcm_token:
-        update_data["fcm_token"] = fcm_token
-
-    driver = drivers_collection.find_one_and_update(
-        {"id": driver_id},
-        {"$set": update_data},
-        return_document=True
-    )
+        drivers_collection.update_one(
+            {"id": driver_id},
+            {"$set": {"fcm_token": fcm_token, "expo_push_token": None}}
+        )
+        driver["fcm_token"] = fcm_token
 
     driver["_id"] = str(driver["_id"])
 
@@ -217,7 +214,6 @@ def send_otp():
 
     print(f"OTP sent to {phone}: {otp}")  # Debug log
     return jsonify({"success": True, "message": "OTP sent", "phone": phone})
-
 @app.post("/api/driver/verify_otp")
 def verify_otp():
     data = request.json
@@ -225,8 +221,8 @@ def verify_otp():
     otp_input = data.get("otp")
     fcm_token = data.get("fcm_token")  # <-- accept FCM token from client
 
-    if not phone_raw or not otp_input or not fcm_token:
-        return jsonify({"success": False, "message": "Phone, OTP, and FCM token required"}), 400
+    if not phone_raw or not otp_input:
+        return jsonify({"success": False, "message": "Phone and OTP required"}), 400
 
     phone = normalize_eth_phone(phone_raw)
 
@@ -240,10 +236,14 @@ def verify_otp():
     if str(record["otp"]) != str(otp_input):
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
 
-    # Update driver: save FCM token, remove old Expo token
+    # Update driver: save FCM token if provided
+    update_fields = {"expo_push_token": None}
+    if fcm_token:
+        update_fields["fcm_token"] = fcm_token
+
     driver = drivers_collection.find_one_and_update(
         {"phone": phone},
-        {"$set": {"fcm_token": fcm_token, "expo_push_token": None}},
+        {"$set": update_fields},
         return_document=True
     )
 
@@ -253,13 +253,15 @@ def verify_otp():
     # Delete used OTP
     otps_collection.delete_one({"_id": record["_id"]})
 
-    # Send confirmation FCM push
-    send_fcm_push(
-        fcm_token=fcm_token,
-        title="✅ Login Successful",
-        body=f"Welcome back, {driver.get('name')}!",
-        data={"type": "LOGIN_SUCCESS"}
-    )
+    # Send confirmation FCM push if token exists
+    if fcm_token:
+        send_fcm_push(
+            fcm_token=fcm_token,
+            title="✅ Login Successful",
+            body=f"Welcome back, {driver.get('name')}!",
+            data={"type": "LOGIN_SUCCESS"}
+        )
+        print(f"✅ FCM token saved for driver {driver['id']}: {fcm_token}")
 
     return jsonify({
         "success": True,
@@ -268,9 +270,10 @@ def verify_otp():
             "name": driver.get("name"),
             "phone": driver.get("phone"),
             "vehicle_plate": driver.get("vehicle_plate"),
-            "fcm_token": fcm_token
+            "fcm_token": driver.get("fcm_token")
         }
     })
+
 
     
 def send_fcm_push(fcm_token, title, body, data=None):
@@ -539,6 +542,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
