@@ -51,7 +51,7 @@ push_client = PushClient()
 def driver_login():
     data = request.json
     driver_id = data.get("driver_id")
-    expo_push_token = data.get("expo_push_token")  # Accept Expo token
+    fcm_token = data.get("fcm_token")  # new
 
     if not driver_id:
         return jsonify({"success": False, "message": "Driver ID required"}), 400
@@ -60,10 +60,10 @@ def driver_login():
     if not driver:
         return jsonify({"success": False, "message": "Invalid driver ID"}), 404
 
-    # Remove old FCM token and save Expo token
-    update_data = {"fcm_token": None}
-    if expo_push_token:
-        update_data["expo_push_token"] = expo_push_token
+    # Update FCM token, remove old Expo token
+    update_data = {"expo_push_token": None}
+    if fcm_token:
+        update_data["fcm_token"] = fcm_token
 
     driver = drivers_collection.find_one_and_update(
         {"id": driver_id},
@@ -81,7 +81,7 @@ def driver_login():
             "name": driver["name"],
             "phone": driver["phone"],
             "vehicle_plate": driver["vehicle_plate"],
-            "expo_push_token": driver.get("expo_push_token")  # include saved token
+            "fcm_token": driver.get("fcm_token")
         }
     })
 
@@ -280,45 +280,51 @@ def verify_otp():
 
 
     
-def send_expo_push(expo_token, title, body, data=None):
+def send_fcm_push(fcm_token, title, body, data=None):
+    if not fcm_token:
+        print("⚠️ No FCM token provided.")
+        return
     try:
-        message = PushMessage(
-            to=expo_token,
-            title=title,
-            body=body,
-            sound="default",
-            priority="high",
-            channel_id="high_priority_orders",
+        message = messaging.Message(
+            notification=messaging.Notification(
+                title=title,
+                body=body
+            ),
+            android=messaging.AndroidConfig(
+                priority="high",
+                notification=messaging.AndroidNotification(
+                    channel_id="high_priority_orders",
+                    sound="default"
+                )
+            ),
+            token=fcm_token,
             data=data or {}
         )
-        response = push_client.publish(message)
-        print("🚀 Expo push sent:", response)
+        response = messaging.send(message)
+        print("🚀 FCM push sent:", response)
     except Exception as e:
-        print("❌ Expo push error:", e)
+        print("❌ FCM push error:", e)
 
 # ----------------------- PUSH TOKEN UPDATE -----------------------
 
 @app.post("/api/driver/update-token")
 def update_push_token():
-    try:
-        data = request.json
-        driver_id = data.get("driver_id")
-        expo_push_token = data.get("expo_push_token")
+    data = request.json
+    driver_id = data.get("driver_id")
+    fcm_token = data.get("fcm_token")
 
-        if not driver_id or not expo_push_token:
-            return jsonify({"success": False, "message": "Missing info"}), 400
+    if not driver_id or not fcm_token:
+        return jsonify({"success": False, "message": "Missing info"}), 400
 
-        result = drivers_collection.update_one(
-            {"_id": ObjectId(driver_id)},
-            {"$set": {"expo_push_token": expo_push_token}}
-        )
+    result = drivers_collection.update_one(
+        {"_id": ObjectId(driver_id)},
+        {"$set": {"fcm_token": fcm_token, "expo_push_token": None}}
+    )
 
-        if result.matched_count == 0:
-            return jsonify({"success": False, "message": "Driver not found"}), 404
+    if result.matched_count == 0:
+        return jsonify({"success": False, "message": "Driver not found"}), 404
 
-        return jsonify({"success": True, "message": "Push token updated"})
-    except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+    return jsonify({"success": True, "message": "FCM token updated"})
 
 from bson.objectid import ObjectId
 
@@ -333,8 +339,7 @@ def internal_notify_driver():
     
     print(f"📡 Python received request for Order: {delivery_id}")
 
-    # 1. Search for the order
-    delivery = None
+    # 1. Fetch the order
     try:
         delivery = ordersCol.find_one({"_id": ObjectId(delivery_id)})
         if not delivery:
@@ -346,7 +351,7 @@ def internal_notify_driver():
         print(f"❌ Order {delivery_id} not found.")
         return jsonify({"success": False, "message": "Order not found"}), 404
 
-    # 2. Serialize for JSON transmission
+    # 2. Serialize delivery for JSON
     def serialize_mongo(obj):
         if isinstance(obj, list): return [serialize_mongo(item) for item in obj]
         if isinstance(obj, dict): return {k: serialize_mongo(v) for k, v in obj.items()}
@@ -356,43 +361,51 @@ def internal_notify_driver():
 
     cleaned_delivery = serialize_mongo(delivery)
 
-   # 2. Fetch Driver for FCM Token
+    # 3. Fetch driver FCM token
     try:
         driver = drivers_collection.find_one({"_id": ObjectId(driver_id)})
     except:
         driver = drivers_collection.find_one({"_id": driver_id})
-    
-    # 3. Trigger Firebase Push
-    # 3. Trigger Expo Push
-    if driver and driver.get("expo_push_token"):
-        send_expo_push(
-            expo_token=driver["expo_push_token"],
-            title="New Request! 📦",
-            body=f"From: {delivery.get('pickup', '')}",
-            data={
-                "orderId": str(delivery_id),
-                "type": "NEW_ORDER"
-            }
-        )
+
+    if driver:
+        fcm_token = driver.get("fcm_token")
+        if fcm_token:
+            # Send FCM push
+            try:
+                message = messaging.Message(
+                    notification=messaging.Notification(
+                        title="New Request! 📦",
+                        body=f"Pickup: {delivery.get('pickup', '')}"
+                    ),
+                    android=messaging.AndroidConfig(
+                        priority="high",
+                        notification=messaging.AndroidNotification(
+                            channel_id="high_priority_orders",
+                            sound="default"
+                        )
+                    ),
+                    token=fcm_token,
+                    data={"orderId": str(delivery_id), "type": "NEW_ORDER"}
+                )
+                response = messaging.send(message)
+                print("🚀 FCM push sent:", response)
+            except Exception as e:
+                print("❌ FCM push error:", e)
+        else:
+            print(f"⚠️ FCM push skipped: No token for driver {driver_id}")
     else:
-        print(f"⚠️ Expo push skipped: No token for driver {driver_id}")
+        print(f"⚠️ Driver not found for ID {driver_id}")
 
-    # -------------------------------
-
-    # 4. Emit via Socket.io
+    # 4. Emit Socket.io event
     try:
-        print(f"📡 Attempting emit to room: {driver_id}")
-        # Targeted to driver
+        print(f"📡 Emitting Socket.io event to room: {driver_id}")
         socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
-         
-        
-        
         print(f"🚀 SUCCESS: Data pushed to Socket Stack")
         return jsonify({"success": True})
     except Exception as e:
         print(f"❌ Socket Error: {e}")
-        return jsonify({"success": False})
-        
+        return jsonify({"success": False, "error": str(e)})
+
     
 from bson import ObjectId
 
@@ -533,6 +546,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
