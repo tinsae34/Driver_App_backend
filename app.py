@@ -46,12 +46,28 @@ otps_collection = db_drivers["otps"]
 
 push_client = PushClient()
 
+def save_driver_fcm_token(driver_filter, fcm_token):
+    """
+    Updates the driver's FCM token in the DB and clears old Expo token.
+    Returns the updated driver document.
+    """
+    update_fields = {"expo_push_token": None}
+    if fcm_token:
+        update_fields["fcm_token"] = fcm_token
+
+    driver = drivers_collection.find_one_and_update(
+        driver_filter,
+        {"$set": update_fields},
+        return_document=True
+    )
+    return driver
+
 # ----------------------- DRIVER LOGIN BY ID -----------------------
 @app.post("/api/driver/login")
 def driver_login():
     data = request.json
     driver_id = data.get("driver_id")
-    fcm_token = data.get("fcm_token")  # new
+    fcm_token = data.get("fcm_token")
 
     if not driver_id:
         return jsonify({"success": False, "message": "Driver ID required"}), 400
@@ -60,21 +76,17 @@ def driver_login():
     if not driver:
         return jsonify({"success": False, "message": "Invalid driver ID"}), 404
 
-    # Update FCM token if provided
+    # ✅ Save FCM token in DB
     if fcm_token:
-        drivers_collection.update_one(
-            {"id": driver_id},
-            {"$set": {"fcm_token": fcm_token, "expo_push_token": None}}
-        )
-        driver["fcm_token"] = fcm_token
-
-    driver["_id"] = str(driver["_id"])
+        driver = save_driver_fcm_token({"id": driver_id}, fcm_token)
+    else:
+        driver["_id"] = str(driver["_id"])
 
     return jsonify({
         "success": True,
         "driver": {
             "login_id": driver["id"],
-            "mongodb_id": driver["_id"],
+            "mongodb_id": str(driver["_id"]),
             "name": driver["name"],
             "phone": driver["phone"],
             "vehicle_plate": driver["vehicle_plate"],
@@ -214,19 +226,20 @@ def send_otp():
 
     print(f"OTP sent to {phone}: {otp}")  # Debug log
     return jsonify({"success": True, "message": "OTP sent", "phone": phone})
+
+
+
 @app.post("/api/driver/verify_otp")
 def verify_otp():
     data = request.json
     phone_raw = data.get("phone")
     otp_input = data.get("otp")
-    fcm_token = data.get("fcm_token")  # <-- accept FCM token from client
+    fcm_token = data.get("fcm_token")
 
     if not phone_raw or not otp_input:
         return jsonify({"success": False, "message": "Phone and OTP required"}), 400
 
     phone = normalize_eth_phone(phone_raw)
-
-    # Check OTP
     record = otps_collection.find_one({"phone": phone})
     if not record:
         return jsonify({"success": False, "message": "OTP not found"}), 404
@@ -236,16 +249,8 @@ def verify_otp():
     if str(record["otp"]) != str(otp_input):
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
 
-    # Update driver: save FCM token if provided
-    update_fields = {"expo_push_token": None}
-    if fcm_token:
-        update_fields["fcm_token"] = fcm_token
-
-    driver = drivers_collection.find_one_and_update(
-        {"phone": phone},
-        {"$set": update_fields},
-        return_document=True
-    )
+    # ✅ Save FCM token in DB
+    driver = save_driver_fcm_token({"phone": phone}, fcm_token)
 
     if not driver:
         return jsonify({"success": False, "message": "Driver not found"}), 404
@@ -253,7 +258,7 @@ def verify_otp():
     # Delete used OTP
     otps_collection.delete_one({"_id": record["_id"]})
 
-    # Send confirmation FCM push if token exists
+    # Send confirmation push if token exists
     if fcm_token:
         send_fcm_push(
             fcm_token=fcm_token,
@@ -261,7 +266,6 @@ def verify_otp():
             body=f"Welcome back, {driver.get('name')}!",
             data={"type": "LOGIN_SUCCESS"}
         )
-        print(f"✅ FCM token saved for driver {driver['id']}: {fcm_token}")
 
     return jsonify({
         "success": True,
@@ -542,6 +546,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
