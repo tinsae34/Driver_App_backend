@@ -46,20 +46,52 @@ otps_collection = db_drivers["otps"]
 
 push_client = PushClient()
 
+def send_fcm_push(fcm_token, title, body, data=None):
+    if not fcm_token:
+        print("⚠️ No FCM token provided.")
+        return
+    try:
+        message = messaging.Message(
+            notification=messaging.Notification(title=title, body=body),
+            android=messaging.AndroidConfig(
+                priority="high",
+                notification=messaging.AndroidNotification(channel_id="high_priority_orders", sound="default")
+            ),
+            token=fcm_token,
+            data=data or {}
+        )
+        response = messaging.send(message)
+        print("🚀 FCM push sent:", response)
+    except Exception as e:
+        print("❌ FCM push error:", e)
+
+def validate_fcm_token(fcm_token):
+    """Validate FCM token before saving in DB."""
+    try:
+        message = messaging.Message(token=fcm_token)
+        messaging.send(message, dry_run=True)
+        return True
+    except (messaging.UnregisteredError, messaging.InvalidArgumentError):
+        return False
+    except Exception as e:
+        print("❌ Error validating FCM token:", e)
+        return False
+
 def save_driver_fcm_token(driver_filter, fcm_token):
-    """
-    Updates the driver's FCM token in the DB and clears old Expo token.
-    Returns the updated driver document.
-    """
-    update_fields = {"expo_push_token": None}
-    if fcm_token:
-        update_fields["fcm_token"] = fcm_token
+    """Validate and save FCM token to driver DB."""
+    if fcm_token and validate_fcm_token(fcm_token):
+        update_fields = {"fcm_token": fcm_token, "expo_push_token": None}
+    else:
+        update_fields = {"expo_push_token": None}
+        fcm_token = None  # drop invalid token
 
     driver = drivers_collection.find_one_and_update(
         driver_filter,
         {"$set": update_fields},
         return_document=True
     )
+    if driver:
+        driver["fcm_token"] = fcm_token
     return driver
 
 # ----------------------- DRIVER LOGIN BY ID -----------------------
@@ -76,7 +108,6 @@ def driver_login():
     if not driver:
         return jsonify({"success": False, "message": "Invalid driver ID"}), 404
 
-    # ✅ Save FCM token in DB
     if fcm_token:
         driver = save_driver_fcm_token({"id": driver_id}, fcm_token)
     else:
@@ -92,7 +123,7 @@ def driver_login():
             "vehicle_plate": driver["vehicle_plate"],
             "fcm_token": driver.get("fcm_token")
         }
-    })
+    }
 
 # ----------------------- DRIVER DELIVERY STATS -----------------------
 @app.get("/api/driver/<driver_mongo_id>/stats")
@@ -249,23 +280,14 @@ def verify_otp():
     if str(record["otp"]) != str(otp_input):
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
 
-    # ✅ Save FCM token in DB
     driver = save_driver_fcm_token({"phone": phone}, fcm_token)
-
     if not driver:
         return jsonify({"success": False, "message": "Driver not found"}), 404
 
-    # Delete used OTP
     otps_collection.delete_one({"_id": record["_id"]})
 
-    # Send confirmation push if token exists
     if fcm_token:
-        send_fcm_push(
-            fcm_token=fcm_token,
-            title="✅ Login Successful",
-            body=f"Welcome back, {driver.get('name')}!",
-            data={"type": "LOGIN_SUCCESS"}
-        )
+        send_fcm_push(fcm_token, "✅ Login Successful", f"Welcome back, {driver.get('name')}!", {"type": "LOGIN_SUCCESS"})
 
     return jsonify({
         "success": True,
@@ -280,30 +302,8 @@ def verify_otp():
 
 
     
-def send_fcm_push(fcm_token, title, body, data=None):
-    if not fcm_token:
-        print("⚠️ No FCM token provided.")
-        return
-    try:
-        message = messaging.Message(
-            notification=messaging.Notification(
-                title=title,
-                body=body
-            ),
-            android=messaging.AndroidConfig(
-                priority="high",
-                notification=messaging.AndroidNotification(
-                    channel_id="high_priority_orders",
-                    sound="default"
-                )
-            ),
-            token=fcm_token,
-            data=data or {}
-        )
-        response = messaging.send(message)
-        print("🚀 FCM push sent:", response)
-    except Exception as e:
-        print("❌ FCM push error:", e)
+
+
 
 # ----------------------- PUSH TOKEN UPDATE -----------------------
 
@@ -546,6 +546,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
