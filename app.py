@@ -223,50 +223,44 @@ def verify_otp():
     data = request.json
     phone_raw = data.get("phone")
     otp_input = data.get("otp")
+    fcm_token = data.get("fcm_token")  # <-- accept FCM token from client
 
-    if not phone_raw or not otp_input:
-        return jsonify({"success": False, "message": "Phone and OTP required"}), 400
+    if not phone_raw or not otp_input or not fcm_token:
+        return jsonify({"success": False, "message": "Phone, OTP, and FCM token required"}), 400
 
     phone = normalize_eth_phone(phone_raw)
-    
-    # 1. Check OTP record
+
+    # Check OTP
     record = otps_collection.find_one({"phone": phone})
     if not record:
         return jsonify({"success": False, "message": "OTP not found"}), 404
 
-    # 2. Validate OTP
     if datetime.utcnow() > record["expires_at"]:
         return jsonify({"success": False, "message": "OTP expired"}), 400
     if str(record["otp"]) != str(otp_input):
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
 
-    # 3. Generate a new Expo token (simulate or real, here we just generate a placeholder)
-    new_expo_token = f"ExponentPushToken[{random.randint(100000, 999999)}]"
-
-    # 4. Update driver: remove old FCM token, set new Expo token
-    update_data = {"fcm_token": None, "expo_push_token": new_expo_token}
-
+    # Update driver: save FCM token, remove old Expo token
     driver = drivers_collection.find_one_and_update(
         {"phone": phone},
-        {"$set": update_data},
+        {"$set": {"fcm_token": fcm_token, "expo_push_token": None}},
         return_document=True
     )
 
     if not driver:
         return jsonify({"success": False, "message": "Driver not found"}), 404
 
-    # 5. Delete used OTP
+    # Delete used OTP
     otps_collection.delete_one({"_id": record["_id"]})
 
-    # 6. Send Expo confirmation push
-    send_expo_push(
-        expo_token=new_expo_token,
+    # Send confirmation FCM push
+    send_fcm_push(
+        fcm_token=fcm_token,
         title="✅ Login Successful",
         body=f"Welcome back, {driver.get('name')}!",
         data={"type": "LOGIN_SUCCESS"}
     )
 
-    # 7. Response
     return jsonify({
         "success": True,
         "driver": {
@@ -274,10 +268,9 @@ def verify_otp():
             "name": driver.get("name"),
             "phone": driver.get("phone"),
             "vehicle_plate": driver.get("vehicle_plate"),
-            "expo_push_token": new_expo_token
+            "fcm_token": fcm_token
         }
     })
-
 
     
 def send_fcm_push(fcm_token, title, body, data=None):
@@ -546,6 +539,7 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
 
 
