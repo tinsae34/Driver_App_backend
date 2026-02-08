@@ -86,16 +86,13 @@ def send_fcm_push_safe(fcm_token, title, body, data=None):
         return False
 
 def save_driver_fcm_token(driver_filter, fcm_token):
-    if not fcm_token:
-        return drivers_collection.find_one(driver_filter)
-    # Send a test push to validate
-    if send_fcm_push_safe(fcm_token, "Test", "Token validation", {"type": "TOKEN_TEST"}):
-        update_fields = {"fcm_token": fcm_token, "expo_push_token": None}
-        driver = drivers_collection.find_one_and_update(driver_filter, {"$set": update_fields}, return_document=True)
-        return driver
-    else:
-        drivers_collection.update_one(driver_filter, {"$unset": {"fcm_token": ""}})
-        return drivers_collection.find_one(driver_filter)
+    if not fcm_token: return drivers_collection.find_one(driver_filter)
+    driver = drivers_collection.find_one(driver_filter)
+    if driver and send_fcm_push_safe(fcm_token, "Test", "Token validation", {"type": "TOKEN_TEST"}):
+        drivers_collection.update_one(driver_filter, {"$set": {"fcm_token": fcm_token}})
+        driver["fcm_token"] = fcm_token
+    return driver
+
 
 # ----------------------- DRIVER LOGIN -----------------------
 @app.post("/api/driver/login")
@@ -171,7 +168,11 @@ def assign_delivery():
 
     result = ordersCol.update_one(
         {"_id": delivery_oid},
-        {"$set": {"assigned_driver_id": driver_id, "status": "assigned", "assigned_at": datetime.utcnow()}}
+        {"$set": {
+            "assigned_driver_id": str(driver_id),  # <- force string
+            "status": "assigned",
+            "assigned_at": datetime.utcnow()
+        }}
     )
 
     if result.matched_count == 0:
@@ -322,7 +323,7 @@ def internal_notify_driver():
     else:
         print(f"⚠️ FCM push skipped: No token for driver {driver_id}")
 
-    socketio.emit("new_delivery", cleaned_delivery, room=driver_id)
+    socketio.emit("new_delivery", delivery, room=str(driver_id))
     print(f"🚀 SUCCESS: Data pushed to Socket Stack")
     return jsonify({"success": True})
 
@@ -403,12 +404,11 @@ def update_driver_balance(driver_mongo_id):
 # ----------------------- SOCKET.IO -----------------------
 @socketio.on('join_driver')
 def handle_join_driver(data):
-    driver_id = data.get('driver_id')
+    driver_id = str(data.get('driver_id'))  # <- force string
     if driver_id:
         join_room(driver_id)
-        print(f"📡 Socket: Driver {driver_id} joined their private room.")
-    else:
-        print("⚠️ Socket: Join attempt failed - no driver_id provided.")
+        print(f"📡 Socket: Driver {driver_id} joined room.")
+
 
 @socketio.on('disconnect')
 def handle_disconnect():
@@ -418,3 +418,4 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
