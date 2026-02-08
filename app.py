@@ -63,18 +63,23 @@ def send_fcm_push_safe(fcm_token, title, body, data=None):
         return False
     try:
         message = messaging.Message(
-            notification=messaging.Notification(title=title, body=body),
+            notification=messaging.Notification(
+                title="New Order! 📦",
+                body=f"Pickup: {delivery.get('pickup')}"
+            ),
             android=messaging.AndroidConfig(
                 priority="high",
                 notification=messaging.AndroidNotification(
                     channel_id="high_priority_orders",
-                    sound="default"
+                    sound="alert.mp3",  # make sure this is bundled in the app
+                    vibration_pattern=[500, 500, 500, 500],
+                    repeat=True
                 )
             ),
             token=fcm_token,
-            data=data or {}
+            data={"orderId": str(delivery_id), "type": "NEW_ORDER"}
         )
-        response = messaging.send(message)
+        messaging.send(message)
         print(f"🚀 FCM push sent to {fcm_token}: {response}")
         return True
     except (messaging.UnregisteredError, messaging.InvalidArgumentError):
@@ -419,3 +424,4 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
