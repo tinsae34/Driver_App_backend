@@ -300,15 +300,14 @@ def internal_notify_driver():
     print(f"📡 Python received request for Order: {delivery_id}")
 
     try:
-        delivery = ordersCol.find_one({"_id": ObjectId(delivery_id)})
+        delivery = ordersCol.find_one({"_id": ObjectId(delivery_id)}) or ordersCol.find_one({"_id": delivery_id})
     except:
-        delivery = ordersCol.find_one({"_id": delivery_id)
+        delivery = ordersCol.find_one({"_id": delivery_id})
 
     if not delivery:
         print(f"❌ Order {delivery_id} not found.")
         return jsonify({"success": False, "message": "Order not found"}), 404
 
-    # Serialize Mongo ObjectId & datetime
     def serialize_mongo(obj):
         if isinstance(obj, list): return [serialize_mongo(item) for item in obj]
         if isinstance(obj, dict): return {k: serialize_mongo(v) for k, v in obj.items()}
@@ -318,17 +317,16 @@ def internal_notify_driver():
 
     cleaned_delivery = serialize_mongo(delivery)
 
-    driver = drivers_collection.find_one({"_id": ObjectId(driver_id)})
+    driver = drivers_collection.find_one({"_id": ObjectId(driver_id)}) or drivers_collection.find_one({"_id": driver_id})
     if driver and driver.get("fcm_token"):
         send_fcm_push_safe(driver["fcm_token"], "New Request! 📦", f"Pickup: {delivery.get('pickup', '')}", {"orderId": str(delivery_id), "type": "NEW_ORDER"})
     else:
         print(f"⚠️ FCM push skipped: No token for driver {driver_id}")
 
-    # ✅ Emit serialized delivery
     socketio.emit("new_delivery", cleaned_delivery, room=str(driver_id))
+
     print(f"🚀 SUCCESS: Data pushed to Socket Stack")
     return jsonify({"success": True})
-
 
 # ----------------------- ACCEPT ORDER -----------------------
 @app.post("/api/orders/<order_id>/accept")
@@ -421,4 +419,3 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
-
