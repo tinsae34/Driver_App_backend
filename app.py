@@ -62,29 +62,39 @@ def send_fcm_push_safe(fcm_token, title, body, data=None):
         print("⚠️ No FCM token provided, skipping push.")
         return False
     try:
+        # Prepare the data payload
+        # We put title and body inside 'data' so the OS doesn't auto-display it
+        payload_data = {
+            "title": str(title),
+            "body": str(body),
+        }
+        
+        # Merge with any extra data (like orderId or type)
+        if data:
+            for k, v in data.items():
+                payload_data[k] = str(v)
+
         message = messaging.Message(
-            notification=messaging.Notification(title=title, body=body),
+            # 🚨 IMPORTANT: 'notification' is removed to avoid duplicates
             android=messaging.AndroidConfig(
                 priority="high",
-                notification=messaging.AndroidNotification(
-                    channel_id="high_priority_orders",
-                    sound="default"
-                )
             ),
             token=fcm_token,
-            data=data or {}
+            data=payload_data
         )
+
         response = messaging.send(message)
-        print(f"🚀 FCM push sent to {fcm_token}: {response}")
+        print(f"🚀 Data-only FCM sent: {response}")
         return True
+
     except (messaging.UnregisteredError, messaging.InvalidArgumentError):
         print(f"❌ Invalid FCM token {fcm_token}, removing from DB")
         drivers_collection.update_many({"fcm_token": fcm_token}, {"$unset": {"fcm_token": ""}})
         return False
     except Exception as e:
-        print(f"❌ FCM send error for token {fcm_token}: {e}")
+        print(f"❌ FCM send error: {e}")
         return False
-
+        
 def save_driver_fcm_token(driver_filter, fcm_token):
     if not fcm_token: return drivers_collection.find_one(driver_filter)
     driver = drivers_collection.find_one(driver_filter)
@@ -419,3 +429,4 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
