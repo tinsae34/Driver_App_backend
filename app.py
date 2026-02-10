@@ -11,7 +11,7 @@ from bson.objectid import ObjectId
 import random
 import requests
 import firebase_admin
-from firebase_admin import credentials, messaging
+from firebase_admin import messaging, exceptions
 
 # ----------------------- CONFIG -----------------------
 load_dotenv()
@@ -57,28 +57,24 @@ def normalize_eth_phone(phone: str):
         return None
 
 # ----------------------- FCM PUSH -----------------------
+
+
+# ----------------------- UPDATED FCM PUSH -----------------------
 def send_fcm_push_safe(fcm_token, title, body, data=None):
     if not fcm_token:
         print("⚠️ No FCM token provided, skipping push.")
         return False
     try:
-        # Prepare the data payload
-        # We put title and body inside 'data' so the OS doesn't auto-display it
         payload_data = {
             "title": str(title),
             "body": str(body),
         }
-        
-        # Merge with any extra data (like orderId or type)
         if data:
             for k, v in data.items():
                 payload_data[k] = str(v)
 
         message = messaging.Message(
-            # 🚨 IMPORTANT: 'notification' is removed to avoid duplicates
-            android=messaging.AndroidConfig(
-                priority="high",
-            ),
+            android=messaging.AndroidConfig(priority="high"),
             token=fcm_token,
             data=payload_data
         )
@@ -87,12 +83,17 @@ def send_fcm_push_safe(fcm_token, title, body, data=None):
         print(f"🚀 Data-only FCM sent: {response}")
         return True
 
-    except (messaging.UnregisteredError, messaging.InvalidArgumentError):
-        print(f"❌ Invalid FCM token {fcm_token}, removing from DB")
+    # This fixes the AttributeError from your log
+    except messaging.UnregisteredError:
+        print(f"❌ Token {fcm_token} is no longer valid. Removing from DB.")
         drivers_collection.update_many({"fcm_token": fcm_token}, {"$unset": {"fcm_token": ""}})
         return False
+    except exceptions.FirebaseError as e:
+        # This catches InvalidArgumentError and other Firebase-specific issues
+        print(f"❌ Firebase error: {e}")
+        return False
     except Exception as e:
-        print(f"❌ FCM send error: {e}")
+        print(f"❌ General FCM error: {e}")
         return False
         
 def save_driver_fcm_token(driver_filter, fcm_token):
@@ -429,4 +430,5 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
 
