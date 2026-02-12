@@ -246,6 +246,7 @@ def verify_otp():
     data = request.json
     phone_raw = data.get("phone")
     otp_input = data.get("otp")
+    driver_type = data.get("driver_type") # Received from Selection Screen
     fcm_token = data.get("fcm_token")
 
     if not phone_raw or not otp_input:
@@ -253,6 +254,7 @@ def verify_otp():
 
     phone = normalize_eth_phone(phone_raw)
     record = otps_collection.find_one({"phone": phone})
+    
     if not record:
         return jsonify({"success": False, "message": "OTP not found"}), 404
     if datetime.utcnow() > record["expires_at"]:
@@ -260,26 +262,36 @@ def verify_otp():
     if str(record["otp"]) != str(otp_input):
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
 
-    driver = save_driver_fcm_token({"phone": phone}, fcm_token)
-    if not driver:
-        return jsonify({"success": False, "message": "Driver not found"}), 404
+    # 1. Update the driver document with the new driver_type choice
+    drivers_collection.update_one(
+        {"phone": phone}, 
+        {"$set": {"driver_type": driver_type}}
+    )
 
+    # 2. Update FCM token and fetch the updated driver object
+    driver = save_driver_fcm_token({"phone": phone}, fcm_token)
+    
+    if not driver:
+        return jsonify({"success": False, "message": "Driver not found in database"}), 404
+
+    # 3. Clean up the used OTP
     otps_collection.delete_one({"_id": record["_id"]})
 
     if fcm_token:
         send_fcm_push_safe(fcm_token, "✅ Login Successful", f"Welcome back, {driver.get('name')}!", {"type": "LOGIN_SUCCESS"})
 
+    # 4. Return everything to the app (including the new type)
     return jsonify({
         "success": True,
         "driver": {
             "mongodb_id": str(driver["_id"]),
+            "driver_type": driver_type, # Confirming back to frontend
             "name": driver.get("name"),
             "phone": driver.get("phone"),
             "vehicle_plate": driver.get("vehicle_plate"),
             "fcm_token": driver.get("fcm_token")
         }
     })
-
 # ----------------------- UPDATE TOKEN -----------------------
 @app.post("/api/driver/update-token")
 def update_push_token():
@@ -429,3 +441,4 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
