@@ -11,4 +11,4 @@ httpx>=0.27.0
 pytz
 exponent-server-sdk
 firebase-admin
-
+eventlet
