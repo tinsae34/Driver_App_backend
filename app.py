@@ -12,6 +12,7 @@ import random
 import requests
 import firebase_admin
 from firebase_admin import credentials, messaging
+import gevent
 
 # ----------------------- CONFIG -----------------------
 load_dotenv()
@@ -339,15 +340,27 @@ def internal_notify_driver():
 
     cleaned_delivery = serialize_mongo(delivery)
 
-    driver = drivers_collection.find_one({"_id": ObjectId(driver_id)}) or drivers_collection.find_one({"_id": driver_id})
-    if driver and driver.get("fcm_token"):
-        send_fcm_push_safe(driver["fcm_token"], "New Request! 📦", f"Pickup: {delivery.get('pickup', '')}", {"orderId": str(delivery_id), "type": "NEW_ORDER"})
-    else:
-        print(f"⚠️ FCM push skipped: No token for driver {driver_id}")
+    # 1. Fast Socket Emit (Critical Path)
+    try:
+        socketio.emit("new_delivery", cleaned_delivery, room=str(driver_id))
+        print(f"🚀 Socket emitted for Driver {driver_id}")
+    except Exception as e:
+        print(f"❌ Socket emission failed: {e}")
 
-    socketio.emit("new_delivery", cleaned_delivery, room=str(driver_id))
+    # 2. Async FCM (Background Task)
+    def send_fcm_background(d_id, d_obj):
+        try:
+            driver = drivers_collection.find_one({"_id": ObjectId(d_id)}) or drivers_collection.find_one({"_id": d_id})
+            if driver and driver.get("fcm_token"):
+                send_fcm_push_safe(driver["fcm_token"], "New Request! 📦", f"Pickup: {d_obj.get('pickup', '')}", {"orderId": str(delivery_id), "type": "NEW_ORDER"})
+            else:
+                print(f"⚠️ FCM push skipped: No token for driver {d_id}")
+        except Exception as e:
+            print(f"❌ Background FCM failed: {e}")
 
-    print(f"🚀 SUCCESS: Data pushed to Socket Stack")
+    
+    gevent.spawn(send_fcm_background, driver_id, delivery)
+
     return jsonify({"success": True})
 
 # ----------------------- ACCEPT ORDER -----------------------
@@ -363,11 +376,14 @@ def accept_order(order_id):
         forced_now = get_forced_local_time()
 
         update_result = ordersCol.update_one(
-            {"_id": ObjectId(order_id)},
+            {
+                "_id": ObjectId(order_id),
+                "status": {"$in": ["new", "pending"]}
+            },
             {"$set": {"status": "accepted", "assigned_driver_id": driver_id, "accepted_at": forced_now}}
         )
 
-        if update_result.modified_count > 0:
+        if update_result.matched_count > 0:
             socketio.emit('order_status_updated', {
                 "_id": str(order_id),
                 "order_id": str(order_id),
@@ -441,4 +457,3 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
-
