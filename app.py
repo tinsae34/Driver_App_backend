@@ -28,7 +28,7 @@ firebase_admin.initialize_app(cred)
 # ----------------------- APP INIT -----------------------
 app = Flask(__name__)
 CORS(app)
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='gevent')
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='gevent', ping_timeout=60, ping_interval=25)
 
 client = MongoClient(MONGO_URI)
 
