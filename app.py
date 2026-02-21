@@ -313,6 +313,34 @@ def update_push_token():
 
     return jsonify({"success": True, "message": "FCM token updated"})
 
+# ----------------------- STATUS SYNC -----------------------
+@app.post("/api/driver/<driver_id>/status")
+def update_driver_status(driver_id):
+    data = request.json
+    is_online = data.get("is_online", False)
+
+    try:
+        # 1. Update our MongoDB
+        drivers_collection.update_one(
+            {"_id": ObjectId(driver_id)},
+            {"$set": {"is_online": is_online}}
+        )
+
+        # 2. Notify Dashboard Backend (Node.js)
+        NODE_BACKEND_URL = "https://backend-production-4394.up.railway.app"
+        try:
+            requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-status-sync", json={
+                "driver_id": driver_id,
+                "is_online": is_online
+            }, timeout=3)
+        except Exception as e:
+            print(f"⚠️ Failed to notify Dashboard Backend: {e}")
+
+        return jsonify({"success": True, "is_online": is_online})
+    except Exception as e:
+        print(f"❌ Status Update Error: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
 # ----------------------- INTERNAL NOTIFY -----------------------
 @app.post("/api/internal/notify_driver")
 def internal_notify_driver():
