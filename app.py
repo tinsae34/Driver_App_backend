@@ -225,22 +225,26 @@ def send_otp():
 
     try:
         url = "https://api.afromessage.com/api/send"
-        params = {
-            "from": SENDER_ID,
-            "sender": "Tolo ET",
+    
+        payload = {
+            "from": SENDER_ID,  # use your approved sender id
             "to": phone,
-            "message": f"Your Tolo Delivery OTP is: {otp}",
-            "callback": ""
+            "message": f"Your Tolo Delivery OTP is: {otp}"
         }
-        headers = {"Authorization": f"Bearer {AFRO_MESSAGE_API_KEY}"}
-        resp = requests.get(url, params=params, headers=headers, timeout=10)
+    
+        headers = {
+            "Authorization": f"Bearer {AFRO_MESSAGE_API_KEY}",
+            "Content-Type": "application/json"
+        }
+    
+        resp = requests.post(url, json=payload, headers=headers, timeout=10)
         resp.raise_for_status()
+    
+        print("AfroMessage response:", resp.text)
+    
     except requests.exceptions.RequestException as e:
-        print("AfroMessage GET SMS Error:", e)
+        print("AfroMessage POST SMS Error:", e)
         return jsonify({"success": False, "message": "Failed to send OTP"}), 500
-
-    print(f"OTP sent to {phone}: {otp}")
-    return jsonify({"success": True, "message": "OTP sent", "phone": phone})
 
 @app.post("/api/driver/verify_otp")
 def verify_otp():
@@ -485,3 +489,4 @@ def handle_disconnect():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     socketio.run(app, host="0.0.0.0", port=port, debug=False)
+
