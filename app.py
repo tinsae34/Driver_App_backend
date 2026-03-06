@@ -449,6 +449,37 @@ def complete_order(order_id):
         print(f"Error in complete_order: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
+# ----------------------- REJECT ORDER -----------------------
+@app.post("/api/orders/<order_id>/reject")
+def reject_order(order_id):
+    try:
+        forced_now = get_forced_local_time()
+        order = ordersCol.find_one({"_id": ObjectId(order_id)})
+        if not order:
+            return jsonify({"success": False, "message": "Order not found"}), 404
+
+        ordersCol.update_one(
+            {"_id": ObjectId(order_id)}, 
+            {"$set": {
+                "status": "rejected", 
+                "rejected_at": forced_now,
+                "assigned_driver_id": None # Driver is no longer assigned to this
+            }}
+        )
+        sync_data = {"order_id": str(order_id), "status": "rejected", "rejected_at": forced_now.isoformat()}
+
+        socketio.emit('order_status_updated', sync_data)
+        try:
+            requests.post("https://backend-production-4394.up.railway.app/api/status-sync", json=sync_data, timeout=2)
+        except Exception as e:
+            print(f"Sync to Node failed: {e}")
+
+        return jsonify({"success": True})
+    except Exception as e:
+        print(f"Error in reject_order: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 # ----------------------- UPDATE DRIVER BALANCE -----------------------
 @app.post("/api/driver/<driver_mongo_id>/update_balance")
 def update_driver_balance(driver_mongo_id):
