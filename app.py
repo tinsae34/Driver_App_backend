@@ -412,13 +412,19 @@ def accept_order(order_id):
         )
 
         if update_result.matched_count > 0:
-            socketio.emit('order_status_updated', {
+            sync_data = {
                 "_id": str(order_id),
                 "order_id": str(order_id),
                 "assigned_driver_id": driver_id,
                 "status": "accepted",
                 "accepted_at": forced_now.isoformat()
-            })
+            }
+            socketio.emit('order_status_updated', sync_data)
+            try:
+                requests.post("https://backend-production-4394.up.railway.app/api/status-sync", json=sync_data, timeout=2)
+            except Exception as e:
+                print(f"Sync to Node failed: {e}")
+
             return jsonify({"success": True})
 
         return jsonify({"success": False, "message": "Order already taken or not found"}), 400
