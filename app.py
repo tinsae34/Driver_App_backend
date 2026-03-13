@@ -389,6 +389,24 @@ def internal_notify_driver():
     
     gevent.spawn(send_fcm_background, driver_id, delivery)
 
+    gevent.spawn(send_fcm_background, driver_id, delivery)
+
+    return jsonify({"success": True})
+
+# ----------------------- INTERNAL SYNC -----------------------
+@app.post("/api/internal/sync_order")
+def internal_sync_order():
+    """
+    Called by Node.js backend when an order is updated (e.g. reassigned).
+    Broadcasts 'order_status_updated' to all driver apps to trigger a refresh.
+    """
+    data = request.json
+    order_id = data.get("order_id")
+    if not order_id:
+        return jsonify({"success": False, "message": "order_id required"}), 400
+
+    socketio.emit('order_status_updated', {"order_id": str(order_id)})
+    print(f"📡 Sync: Broadcasted status update for order {order_id}")
     return jsonify({"success": True})
 
 # ----------------------- ACCEPT ORDER -----------------------
