@@ -406,7 +406,7 @@ def accept_order(order_id):
         update_result = ordersCol.update_one(
             {
                 "_id": ObjectId(order_id),
-                "status": {"$in": ["new", "pending"]}
+                "status": {"$in": ["new", "pending", "assigned"]}
             },
             {"$set": {"status": "accepted", "assigned_driver_id": driver_id, "accepted_at": forced_now}}
         )
