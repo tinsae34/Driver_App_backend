@@ -240,14 +240,13 @@ def send_otp():
         return jsonify({"success": False, "message": "Failed to send OTP"}), 500
 
     print(f"OTP sent to {phone}: {otp}")
-    return jsonify({"success": True, "message": "OTP sent", "phone": phone})
+    return jsonify({"success": True, "message": "OTP sent", "phone": phone, "driver_type": driver.get("driver_type", "official")})
 
 @app.post("/api/driver/verify_otp")
 def verify_otp():
     data = request.json
     phone_raw = data.get("phone")
     otp_input = data.get("otp")
-    driver_type = data.get("driver_type") # Received from Selection Screen
     fcm_token = data.get("fcm_token")
 
     if not phone_raw or not otp_input:
@@ -263,30 +262,23 @@ def verify_otp():
     if str(record["otp"]) != str(otp_input):
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
 
-    # 1. Update the driver document with the new driver_type choice
-    drivers_collection.update_one(
-        {"phone": phone}, 
-        {"$set": {"driver_type": driver_type}}
-    )
-
-    # 2. Update FCM token and fetch the updated driver object
+    # driver_type is managed by admin panel — read from DB, do NOT overwrite
     driver = save_driver_fcm_token({"phone": phone}, fcm_token)
     
     if not driver:
         return jsonify({"success": False, "message": "Driver not found in database"}), 404
 
-    # 3. Clean up the used OTP
+    # Clean up the used OTP
     otps_collection.delete_one({"_id": record["_id"]})
 
     if fcm_token:
         send_fcm_push_safe(fcm_token, "✅ Login Successful", f"Welcome back, {driver.get('name')}!", {"type": "LOGIN_SUCCESS"})
 
-    # 4. Return everything to the app (including the new type)
     return jsonify({
         "success": True,
         "driver": {
             "mongodb_id": str(driver["_id"]),
-            "driver_type": driver_type, # Confirming back to frontend
+            "driver_type": driver.get("driver_type", "official"),  # always from DB
             "name": driver.get("name"),
             "phone": driver.get("phone"),
             "vehicle_plate": driver.get("vehicle_plate"),
