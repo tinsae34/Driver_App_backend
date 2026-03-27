@@ -105,6 +105,10 @@ def save_driver_fcm_token(driver_filter, fcm_token):
     return driver
 
 
+@app.get("/api/health")
+def health_check():
+    return jsonify({"success": True, "status": "ok", "time": get_forced_local_time().isoformat()})
+
 # ----------------------- DRIVER LOGIN -----------------------
 @app.post("/api/driver/login")
 def driver_login():
