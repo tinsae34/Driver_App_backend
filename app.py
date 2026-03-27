@@ -1,5 +1,5 @@
-import eventlet
-eventlet.monkey_patch()
+from gevent import monkey
+monkey.patch_all()
 from datetime import datetime, timedelta
 import os
 from flask import Flask, request, jsonify
@@ -12,7 +12,7 @@ import random
 import requests
 import firebase_admin
 from firebase_admin import credentials, messaging
-import eventlet
+import gevent
 
 # ----------------------- CONFIG -----------------------
 load_dotenv()
@@ -28,7 +28,7 @@ firebase_admin.initialize_app(cred)
 # ----------------------- APP INIT -----------------------
 app = Flask(__name__)
 CORS(app)
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='eventlet', ping_timeout=60, ping_interval=25)
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='gevent', ping_timeout=60, ping_interval=25)
 
 client = MongoClient(MONGO_URI)
 
@@ -379,9 +379,9 @@ def internal_notify_driver():
             print(f"❌ Background FCM failed: {e}")
 
     
-    eventlet.spawn(send_fcm_background, driver_id, delivery)
+    gevent.spawn(send_fcm_background, driver_id, delivery)
 
-    eventlet.spawn(send_fcm_background, driver_id, delivery)
+    gevent.spawn(send_fcm_background, driver_id, delivery)
 
     return jsonify({"success": True})
 
