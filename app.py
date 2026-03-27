@@ -220,6 +220,7 @@ def send_otp():
 
     otp = str(random.randint(1000, 9999))
     expires_at = datetime.utcnow() + timedelta(minutes=5)
+    print(f"🎫 Generated OTP for {phone}: {otp} (Expires: {expires_at})")
 
     otps_collection.update_one({"phone": phone}, {"$set": {"otp": otp, "expires_at": expires_at}}, upsert=True)
 
@@ -254,12 +255,18 @@ def verify_otp():
 
     phone = normalize_eth_phone(phone_raw)
     record = otps_collection.find_one({"phone": phone})
-    
     if not record:
+        print(f"❌ OTP verify failed: No record for {phone}")
         return jsonify({"success": False, "message": "OTP not found"}), 404
+    
+    print(f"🔍 Verifying OTP for {phone}. Record: {record['otp']}, Input: {otp_input}")
+    
     if datetime.utcnow() > record["expires_at"]:
+        print(f"❌ OTP verify failed: Expired at {record['expires_at']}")
         return jsonify({"success": False, "message": "OTP expired"}), 400
+        
     if str(record["otp"]) != str(otp_input):
+        print(f"❌ OTP verify failed: Invalid match ({record['otp']} vs {otp_input})")
         return jsonify({"success": False, "message": "Invalid OTP"}), 400
 
     # driver_type is managed by admin panel — read from DB, do NOT overwrite
