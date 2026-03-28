@@ -1,545 +1,200 @@
-from gevent import monkey
-monkey.patch_all()
-from datetime import datetime, timedelta
 import os
+import datetime
 from flask import Flask, request, jsonify
-from flask.cli import load_dotenv
 from flask_cors import CORS
-from flask_socketio import SocketIO, join_room
 from pymongo import MongoClient
 from bson.objectid import ObjectId
-import random
-import requests
-import firebase_admin
-from firebase_admin import credentials, messaging
-import gevent
 
-# ----------------------- CONFIG -----------------------
+# ---- CONFIG ----
+app = Flask(__name__)
+
+CORS(app, resources={r"/api/*": {"origins": "*"}}, supports_credentials=True)
+
+
+MONGO_URI = os.getenv("MONGO_URI")
+GEBETA_API_KEY = os.getenv("GEBETA_API_KEY")
+client = MongoClient(MONGO_URI)
+db = client.tolo_delivery
+orders = db.deliveries
+
+
+@app.route("/api/order", methods=["POST"])
+def create_order():
+    data = request.json
+    required = ["senderPhone", "receiverPhone", "pickup", "dropoff", "item", "quantity", "price"]
+    if not all(k in data for k in required):
+        return jsonify({"error": "Missing fields"}), 400
+
+    order = {
+        "senderPhone": data["senderPhone"],
+        "receiverPhone": data["receiverPhone"],
+        "pickup": data["pickup"],
+        "dropoff": data["dropoff"],
+        "item": data["item"],
+        "quantity": data["quantity"],
+        "price": data["price"],
+        "payment": data.get("payment", "Cash"),
+        "status": "pending",
+        "created_at": datetime.datetime.utcnow()
+    }
+    order_id = orders.insert_one(order).inserted_id
+    return jsonify({"message": "Order saved", "order_id": str(order_id)}), 201
+
+# ---- GET ALL ORDERS (optional, for testing) ----
+@app.route("/api/orders", methods=["GET"])
+def get_orders():
+    all_orders = list(orders.find())
+    for o in all_orders:
+        o["_id"] = str(o["_id"])
+    return jsonify(all_orders), 200
+
+from dotenv import load_dotenv
 load_dotenv()
 
-AFRO_MESSAGE_API_KEY = os.getenv("AFRO_MESSAGE_API_KEY")
-SENDER_ID = os.getenv("AFRO_SENDER_ID")
-MONGO_URI = os.getenv("MONGO_URI")
-DB_NAME = os.getenv("MONGO_DB_NAME", "drivers")
+CHAPA_SECRET = os.getenv("CHAPA_SECRET")
 
-cred = credentials.Certificate("firebase-key1.json")
-firebase_admin.initialize_app(cred)
-
-# ----------------------- APP INIT -----------------------
-app = Flask(__name__)
-CORS(app)
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='gevent', ping_timeout=60, ping_interval=25)
-
-client = MongoClient(MONGO_URI)
-
-db_orders = client["tolo_delivery"]
-ordersCol = db_orders["deliveries"]
-
-db_drivers = client["drivers"]
-drivers_collection = db_drivers["drivers"]
-otps_collection = db_drivers["otps"]
-
-# ----------------------- HELPER -----------------------
-def get_forced_local_time():
-    import pytz
-    addis_tz = pytz.timezone('Africa/Addis_Ababa')
-    now_addis = datetime.now(addis_tz)
-    return now_addis.replace(tzinfo=None)
-
-def normalize_eth_phone(phone: str):
-    phone = phone.strip()
-    if phone.startswith("09"):
-        return "+251" + phone[1:]
-    elif phone.startswith("9"):
-        return "+251" + phone
-    elif phone.startswith("+251"):
-        return phone
-    else:
-        return None
-
-# ----------------------- FCM PUSH -----------------------
-def send_fcm_push_safe(fcm_token, title, body, data=None):
-    if not fcm_token:
-        print("⚠️ No FCM token provided, skipping push.")
-        return False
-    try:
-        # Prepare the data payload
-        # We put title and body inside 'data' so the OS doesn't auto-display it
-        payload_data = {
-            "title": str(title),
-            "body": str(body),
-        }
-        
-        # Merge with any extra data (like orderId or type)
-        if data:
-            for k, v in data.items():
-                payload_data[k] = str(v)
-
-        message = messaging.Message(
-            # 🚨 IMPORTANT: 'notification' is removed to avoid duplicates
-            android=messaging.AndroidConfig(
-                priority="high",
-            ),
-            token=fcm_token,
-            data=payload_data
-        )
-
-        response = messaging.send(message)
-        print(f"🚀 Data-only FCM sent: {response}")
-        return True
-
-    except (messaging.UnregisteredError, messaging.InvalidArgumentError):
-        print(f"❌ Invalid FCM token {fcm_token}, removing from DB")
-        drivers_collection.update_many({"fcm_token": fcm_token}, {"$unset": {"fcm_token": ""}})
-        return False
-    except Exception as e:
-        print(f"❌ FCM send error: {e}")
-        return False
-        
-def save_driver_fcm_token(driver_filter, fcm_token):
-    if not fcm_token: return drivers_collection.find_one(driver_filter)
-    driver = drivers_collection.find_one(driver_filter)
-    if driver and send_fcm_push_safe(fcm_token, "Test", "Token validation", {"type": "TOKEN_TEST"}):
-        drivers_collection.update_one(driver_filter, {"$set": {"fcm_token": fcm_token}})
-        driver["fcm_token"] = fcm_token
-    return driver
-
-
-@app.get("/api/health")
-def health_check():
-    return jsonify({"success": True, "status": "ok", "time": get_forced_local_time().isoformat()})
-
-# ----------------------- DRIVER LOGIN -----------------------
-@app.post("/api/driver/login")
-def driver_login():
+@app.post("/api/pay")
+def init_payment():
     data = request.json
-    driver_id = data.get("driver_id")
-    fcm_token = data.get("fcm_token")
 
-    if not driver_id:
-        return jsonify({"success": False, "message": "Driver ID required"}), 400
+    # Validate fields
+    required = ["order_id", "amount", "email", "phone"]
+    if not all(k in data for k in required):
+        return jsonify({"error": "Missing fields"}), 400
 
-    driver = drivers_collection.find_one({"id": driver_id})
-    if not driver:
-        return jsonify({"success": False, "message": "Invalid driver ID"}), 404
+    order_id = data["order_id"]
+    amount = data["amount"]
+    email = data["email"]
+    phone = data["phone"]
 
-    if fcm_token:
-        driver = save_driver_fcm_token({"id": driver_id}, fcm_token)
-    driver["_id"] = str(driver["_id"])
+    tx_ref = f"Tolo-{order_id}"
 
-    return jsonify({
-        "success": True,
-        "driver": {
-            "login_id": driver["id"],
-            "mongodb_id": str(driver["_id"]),
-            "name": driver["name"],
-            "phone": driver["phone"],
-            "vehicle_plate": driver["vehicle_plate"],
-            "fcm_token": driver.get("fcm_token")
+    payload = {
+        "amount": str(amount),
+        "currency": "ETB",
+        "email": email,
+        "first_name": "Customer",
+        "last_name": "User",
+        "phone_number": phone,
+        "tx_ref": tx_ref,
+
+        # For testing — these MUST be valid
+        "callback_url": "https://api.chapa.co/redirect",
+        "return_url": "http://localhost:5173/payment-success",
+
+        "customization": {
+            "title": "Tolo Delivery Payment",
+            "description": "Payment for delivery order",
+            "logo": "https://your-logo-link.png"
         }
-    })
+    }
 
-# ----------------------- DRIVER STATS -----------------------
-@app.get("/api/driver/<driver_mongo_id>/stats")
-def driver_stats(driver_mongo_id):
-    try:
-        now_local = get_forced_local_time()
-        today_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    headers = {
+        "Authorization": f"Bearer {CHAPA_SECRET}",
+        "Content-Type": "application/json"
+    }
 
-        total_deliveries = ordersCol.count_documents({"assigned_driver_id": driver_mongo_id})
-        today_deliveries = ordersCol.count_documents({
-            "assigned_driver_id": driver_mongo_id,
-            "createdAt": {"$gte": today_start},
-            "status": {"$in": ["delivered", "successful"]}
-        })
-        canceled_deliveries = ordersCol.count_documents({
-            "assigned_driver_id": driver_mongo_id,
-            "status": "canceled"
-        })
+    r = requests.post(
+        "https://api.chapa.co/v1/transaction/initialize",
+        json=payload,
+        headers=headers
+    )
 
+    res = r.json()
+
+    if res.get("status") == "success":
         return jsonify({
-            "success": True,
-            "total_deliveries": total_deliveries,
-            "today_deliveries": today_deliveries,
-            "canceled_deliveries": canceled_deliveries
+            "checkout_url": res["data"]["checkout_url"],
+            "tx_ref": tx_ref
         })
-    except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
 
-# ----------------------- DELIVERY ASSIGN -----------------------
-@app.post("/api/delivery/assign")
-def assign_delivery():
-    data = request.json
-    delivery_id = data.get("delivery_id")
-    driver_id = data.get("driver_id")
+    return jsonify({"error": "Payment Init Failed", "details": res}), 400
 
-    if not delivery_id or not driver_id:
-        return jsonify({"success": False, "message": "delivery_id and driver_id required"}), 400
 
-    try:
-        delivery_oid = ObjectId(delivery_id)
-    except:
-        return jsonify({"success": False, "message": "Invalid delivery_id"}), 400
+@app.get("/api/chapa/callback")
+def chapa_callback():
+    tx_ref = request.args.get("tx_ref")
 
-    result = ordersCol.update_one(
-        {"_id": delivery_oid},
-        {"$set": {
-            "assigned_driver_id": str(driver_id),  # <- force string
-            "status": "assigned",
-            "assigned_at": datetime.utcnow()
-        }}
+    r = requests.get(f"https://api.chapa.co/v1/transaction/verify/{tx_ref}",
+        headers={"Authorization": f"Bearer {CHAPA_SECRET}"}
     )
+    data = r.json()
 
-    if result.matched_count == 0:
-        return jsonify({"success": False, "message": "Delivery not found"}), 404
+    if data["status"] == "success":
+        order_id = tx_ref.split("-")[1]
+        db.orders.update_one({"_id": ObjectId(order_id)}, {"$set": {"payment": "paid"}})
 
-    delivery = ordersCol.find_one({"_id": delivery_oid})
-    delivery["_id"] = str(delivery["_id"])
+    return "Payment Verified"
 
-    socketio.emit("new_delivery", delivery, room=driver_id)
-    return jsonify({"success": True, "delivery": delivery})
 
-@app.get("/api/driver/<driver_mongo_id>/deliveries")
-def driver_deliveries(driver_mongo_id):
-    deliveries = list(ordersCol.find({"assigned_driver_id": driver_mongo_id}))
-    for d in deliveries:
-        d["_id"] = str(d["_id"])
-    return jsonify({"success": True, "deliveries": deliveries})
-
-# ----------------------- SEND OTP -----------------------
-@app.post("/api/driver/send_otp")
-def send_otp():
-    data = request.json
-    phone_raw = data.get("phone")
-    if not phone_raw:
-        return jsonify({"success": False, "message": "Phone required"}), 400
-
-    phone = normalize_eth_phone(phone_raw)
-    if not phone:
-        return jsonify({"success": False, "message": "Invalid Ethiopian number"}), 400
-
-    driver = drivers_collection.find_one({"phone": phone})
-    if not driver:
-        return jsonify({"success": False, "message": "Driver not found"}), 404
-
-    otp = str(random.randint(1000, 9999))
-    expires_at = datetime.utcnow() + timedelta(minutes=5)
-    print(f"🎫 Generated OTP for {phone}: {otp} (Expires: {expires_at})")
-
-    otps_collection.update_one({"phone": phone}, {"$set": {"otp": otp, "expires_at": expires_at}}, upsert=True)
+@app.route("/api/gebeta/suggestions", methods=["GET"])
+def gebeta_suggestions():
+    query = request.args.get("q")
+    if not query:
+        return jsonify({"error": "Missing query"}), 400
 
     try:
-        url = "https://api.afromessage.com/api/send"
-        params = {
-            "from": SENDER_ID,
-            "sender": "Tolo ET",
-            "to": phone,
-            "message": f"Your Tolo Delivery OTP is: {otp}",
-            "callback": ""
-        }
-        headers = {"Authorization": f"Bearer {AFRO_MESSAGE_API_KEY}"}
-        resp = requests.get(url, params=params, headers=headers, timeout=10)
-        resp.raise_for_status()
-    except requests.exceptions.RequestException as e:
-        print("AfroMessage GET SMS Error:", e)
-        return jsonify({"success": False, "message": "Failed to send OTP"}), 500
-
-    print(f"OTP sent to {phone}: {otp}")
-    return jsonify({"success": True, "message": "OTP sent", "phone": phone, "driver_type": driver.get("driver_type", "official")})
-
-@app.post("/api/driver/verify_otp")
-def verify_otp():
-    data = request.json
-    phone_raw = data.get("phone")
-    otp_input = data.get("otp")
-    fcm_token = data.get("fcm_token")
-
-    if not phone_raw or not otp_input:
-        return jsonify({"success": False, "message": "Phone and OTP required"}), 400
-
-    phone = normalize_eth_phone(phone_raw)
-    record = otps_collection.find_one({"phone": phone})
-    if not record:
-        print(f"❌ OTP verify failed: No record for {phone}")
-        return jsonify({"success": False, "message": "OTP not found"}), 404
-    
-    print(f"🔍 Verifying OTP for {phone}. Record: {record['otp']}, Input: {otp_input}")
-    
-    if datetime.utcnow() > record["expires_at"]:
-        print(f"❌ OTP verify failed: Expired at {record['expires_at']}")
-        return jsonify({"success": False, "message": "OTP expired"}), 400
+        # Correct URL for Gebeta forward geocoding
+        url = f"https://mapapi.gebeta.app/api/v1/route/geocoding?name={query}&apiKey={GEBETA_API_KEY}"
+        r = requests.get(url, verify=False)
+        data = r.json()
         
-    if str(record["otp"]) != str(otp_input):
-        print(f"❌ OTP verify failed: Invalid match ({record['otp']} vs {otp_input})")
-        return jsonify({"success": False, "message": "Invalid OTP"}), 400
+        # Gebeta usually returns results in 'results' or 'data' depending on endpoint
+        results = data.get("results") or data.get("data") or []
+        
+        # Format for frontend
+        suggestions = []
+        for item in results:
+            suggestions.append({
+                "name": item.get("name"),
+                "lat": float(item.get("lat", 0)),
+                "lon": float(item.get("lon") or item.get("lng") or 0),
+                "city": item.get("city"),
+                "country": item.get("country")
+            })
+        
+        return jsonify(suggestions), 200
+    except Exception as e:
+        print(f"Suggestions error: {e}")
+        return jsonify({"error": str(e)}), 500
 
-    # driver_type is managed by admin panel — read from DB, do NOT overwrite
-    driver = save_driver_fcm_token({"phone": phone}, fcm_token)
+
+@app.route("/api/gebeta/route", methods=["GET"])
+def gebeta_route():
+    la1 = request.args.get("la1")
+    lo1 = request.args.get("lo1")
+    la2 = request.args.get("la2")
+    lo2 = request.args.get("lo2")
     
-    if not driver:
-        return jsonify({"success": False, "message": "Driver not found in database"}), 404
-
-    # Clean up the used OTP
-    otps_collection.delete_one({"_id": record["_id"]})
-
-    if fcm_token:
-        send_fcm_push_safe(fcm_token, "✅ Login Successful", f"Welcome back, {driver.get('name')}!", {"type": "LOGIN_SUCCESS"})
-
-    return jsonify({
-        "success": True,
-        "driver": {
-            "mongodb_id": str(driver["_id"]),
-            "driver_type": driver.get("driver_type", "official"),  # always from DB
-            "name": driver.get("name"),
-            "phone": driver.get("phone"),
-            "vehicle_plate": driver.get("vehicle_plate"),
-            "fcm_token": driver.get("fcm_token")
-        }
-    })
-# ----------------------- UPDATE TOKEN -----------------------
-@app.post("/api/driver/update-token")
-def update_push_token():
-    data = request.json
-    driver_id = data.get("driver_id")
-    fcm_token = data.get("fcm_token")
-
-    if not driver_id or not fcm_token:
-        return jsonify({"success": False, "message": "Missing info"}), 400
-
-    result = drivers_collection.update_one(
-        {"_id": ObjectId(driver_id)},
-        {"$set": {"fcm_token": fcm_token, "expo_push_token": None}}
-    )
-
-    if result.matched_count == 0:
-        return jsonify({"success": False, "message": "Driver not found"}), 404
-
-    return jsonify({"success": True, "message": "FCM token updated"})
-
-# ----------------------- STATUS SYNC -----------------------
-@app.post("/api/driver/<driver_id>/status")
-def update_driver_status(driver_id):
-    data = request.json
-    is_online = data.get("is_online", False)
+    if not all([la1, lo1, la2, lo2]):
+        return jsonify({"error": "Missing coordinates"}), 400
 
     try:
-        # 1. Update our MongoDB
-        drivers_collection.update_one(
-            {"_id": ObjectId(driver_id)},
-            {"$set": {"is_online": is_online}}
-        )
-
-        # 2. Notify Dashboard Backend (Node.js)
-        NODE_BACKEND_URL = "https://backend-production-4394.up.railway.app"
-        try:
-            requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-status-sync", json={
-                "driver_id": driver_id,
-                "is_online": is_online
-            }, timeout=3)
-        except Exception as e:
-            print(f"⚠️ Failed to notify Dashboard Backend: {e}")
-
-        return jsonify({"success": True, "is_online": is_online})
+        url = f"https://mapapi.gebeta.app/api/v1/route/driving/route?la1={la1}&lo1={lo1}&la2={la2}&lo2={lo2}&apiKey={GEBETA_API_KEY}"
+        r = requests.get(url, verify=False)
+        return jsonify(r.json()), 200
     except Exception as e:
-        print(f"❌ Status Update Error: {e}")
-        return jsonify({"success": False, "error": str(e)}), 500
+        print(f"Routing error: {e}")
+        return jsonify({"error": str(e)}), 500
 
-# ----------------------- INTERNAL NOTIFY -----------------------
-@app.post("/api/internal/notify_driver")
-def internal_notify_driver():
-    data = request.json
-    driver_id = str(data.get("driver_id", "")).strip()
-    delivery_id = str(data.get("delivery_id", "")).strip()
-    
-    print(f"📡 Python received request for Order: {delivery_id}")
 
+@app.route("/api/gebeta/tiles/<int:z>/<int:x>/<int:y>.png", methods=["GET"])
+def gebeta_tiles(z, x, y):
     try:
-        delivery = ordersCol.find_one({"_id": ObjectId(delivery_id)}) or ordersCol.find_one({"_id": delivery_id})
-    except:
-        delivery = ordersCol.find_one({"_id": delivery_id})
+        # Use mapapi.gebeta.app for tiles as well
+        url = f"https://mapapi.gebeta.app/api/v1/route/tile/{z}/{x}/{y}.png?apiKey={GEBETA_API_KEY}"
+        r = requests.get(url, stream=True, verify=False)
+        
+        if r.status_code != 200:
+            # Fallback for tiles if needed
+            url_alt = f"https://tiles.gebeta.app/api/v1/tiles/{z}/{x}/{y}.png?apiKey={GEBETA_API_KEY}"
+            r = requests.get(url_alt, stream=True, verify=False)
 
-    if not delivery:
-        print(f"❌ Order {delivery_id} not found.")
-        return jsonify({"success": False, "message": "Order not found"}), 404
-
-    def serialize_mongo(obj):
-        if isinstance(obj, list): return [serialize_mongo(item) for item in obj]
-        if isinstance(obj, dict): return {k: serialize_mongo(v) for k, v in obj.items()}
-        if isinstance(obj, datetime): return obj.isoformat()
-        if isinstance(obj, ObjectId): return str(obj)
-        return obj
-
-    cleaned_delivery = serialize_mongo(delivery)
-
-    # 1. Fast Socket Emit (Critical Path)
-    try:
-        socketio.emit("new_delivery", cleaned_delivery, room=str(driver_id))
-        print(f"🚀 Socket emitted for Driver {driver_id}")
+        return (r.content, r.status_code, list(r.headers.items()))
     except Exception as e:
-        print(f"❌ Socket emission failed: {e}")
-
-    # 2. Async FCM (Background Task)
-    def send_fcm_background(d_id, d_obj):
-        try:
-            driver = drivers_collection.find_one({"_id": ObjectId(d_id)}) or drivers_collection.find_one({"_id": d_id})
-            if driver and driver.get("fcm_token"):
-                send_fcm_push_safe(driver["fcm_token"], "New Request! 📦", f"Pickup: {d_obj.get('pickup', '')}", {"orderId": str(delivery_id), "type": "NEW_ORDER"})
-            else:
-                print(f"⚠️ FCM push skipped: No token for driver {d_id}")
-        except Exception as e:
-            print(f"❌ Background FCM failed: {e}")
-
-    
-    gevent.spawn(send_fcm_background, driver_id, delivery)
-
-    gevent.spawn(send_fcm_background, driver_id, delivery)
-
-    return jsonify({"success": True})
-
-# ----------------------- INTERNAL SYNC -----------------------
-@app.post("/api/internal/sync_order")
-def internal_sync_order():
-    """
-    Called by Node.js backend when an order is updated (e.g. reassigned).
-    Broadcasts 'order_status_updated' to all driver apps to trigger a refresh.
-    """
-    data = request.json
-    order_id = data.get("order_id")
-    if not order_id:
-        return jsonify({"success": False, "message": "order_id required"}), 400
-
-    socketio.emit('order_status_updated', {"order_id": str(order_id)})
-    print(f"📡 Sync: Broadcasted status update for order {order_id}")
-    return jsonify({"success": True})
-
-# ----------------------- ACCEPT ORDER -----------------------
-@app.post("/api/orders/<order_id>/accept")
-def accept_order(order_id):
-    try:
-        data = request.json
-        driver_id = data.get("driver_id")
-
-        if not ObjectId.is_valid(order_id):
-            return jsonify({"success": False, "message": "Invalid Order ID format"}), 400
-
-        forced_now = get_forced_local_time()
-
-        update_result = ordersCol.update_one(
-            {
-                "_id": ObjectId(order_id),
-                "status": {"$in": ["new", "pending", "assigned"]}
-            },
-            {"$set": {"status": "accepted", "assigned_driver_id": driver_id, "accepted_at": forced_now}}
-        )
-
-        if update_result.matched_count > 0:
-            sync_data = {
-                "_id": str(order_id),
-                "order_id": str(order_id),
-                "assigned_driver_id": driver_id,
-                "status": "accepted",
-                "accepted_at": forced_now.isoformat()
-            }
-            socketio.emit('order_status_updated', sync_data)
-            try:
-                requests.post("https://backend-production-4394.up.railway.app/api/status-sync", json=sync_data, timeout=2)
-            except Exception as e:
-                print(f"Sync to Node failed: {e}")
-
-            return jsonify({"success": True})
-
-        return jsonify({"success": False, "message": "Order already taken or not found"}), 400
-    except Exception as e:
-        print(f"Accept Order Error: {e}")
-        return jsonify({"success": False, "error": str(e)}), 500
-
-# ----------------------- COMPLETE ORDER -----------------------
-@app.post("/api/orders/<order_id>/complete")
-def complete_order(order_id):
-    try:
-        forced_now = get_forced_local_time()
-        order = ordersCol.find_one({"_id": ObjectId(order_id)})
-        if not order:
-            return jsonify({"success": False, "message": "Order not found"}), 404
-
-        ordersCol.update_one({"_id": ObjectId(order_id)}, {"$set": {"status": "delivered", "completed_at": forced_now}})
-        sync_data = {"order_id": str(order_id), "status": "delivered", "completed_at": forced_now.isoformat()}
-
-        socketio.emit('order_status_updated', sync_data)
-        try:
-            requests.post("https://backend-production-4394.up.railway.app/api/status-sync", json=sync_data, timeout=2)
-        except Exception as e:
-            print(f"Sync to Node failed: {e}")
-
-        return jsonify({"success": True})
-    except Exception as e:
-        print(f"Error in complete_order: {e}")
-        return jsonify({"success": False, "error": str(e)}), 500
-
-# ----------------------- REJECT ORDER -----------------------
-@app.post("/api/orders/<order_id>/reject")
-def reject_order(order_id):
-    try:
-        forced_now = get_forced_local_time()
-        order = ordersCol.find_one({"_id": ObjectId(order_id)})
-        if not order:
-            return jsonify({"success": False, "message": "Order not found"}), 404
-
-        ordersCol.update_one(
-            {"_id": ObjectId(order_id)}, 
-            {"$set": {
-                "status": "rejected", 
-                "rejected_at": forced_now,
-                "assigned_driver_id": None # Driver is no longer assigned to this
-            }}
-        )
-        sync_data = {"order_id": str(order_id), "status": "rejected", "rejected_at": forced_now.isoformat()}
-
-        socketio.emit('order_status_updated', sync_data)
-        try:
-            requests.post("https://backend-production-4394.up.railway.app/api/status-sync", json=sync_data, timeout=2)
-        except Exception as e:
-            print(f"Sync to Node failed: {e}")
-
-        return jsonify({"success": True})
-    except Exception as e:
-        print(f"Error in reject_order: {e}")
-        return jsonify({"success": False, "error": str(e)}), 500
+        print(f"Tile proxy error: {e}")
+        return jsonify({"error": str(e)}), 500
 
 
-# ----------------------- UPDATE DRIVER BALANCE -----------------------
-@app.post("/api/driver/<driver_mongo_id>/update_balance")
-def update_driver_balance(driver_mongo_id):
-    try:
-        data = request.json
-        new_balance = data.get("balance")
-        if new_balance is None:
-            return jsonify({"success": False, "message": "New balance required"}), 400
-
-        result = drivers_collection.update_one({"_id": ObjectId(driver_mongo_id)}, {"$set": {"balance": float(new_balance)}})
-        if result.matched_count == 0:
-            return jsonify({"success": False, "message": "Driver not found"}), 404
-
-        print(f"💰 Driver {driver_mongo_id} balance updated to: {new_balance}")
-        return jsonify({"success": True, "message": "Balance updated"})
-    except Exception as e:
-        print(f"❌ Error updating balance: {e}")
-        return jsonify({"success": False, "error": str(e)}), 500
-
-# ----------------------- SOCKET.IO -----------------------
-@socketio.on('join_driver')
-def handle_join_driver(data):
-    driver_id = str(data.get('driver_id'))  # <- force string
-    if driver_id:
-        join_room(driver_id)
-        print(f"📡 Socket: Driver {driver_id} joined room.")
-
-
-@socketio.on('disconnect')
-def handle_disconnect():
-    print("🔌 Socket: A driver disconnected.")
-
-# ----------------------- RUN -----------------------
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 8080))
-    socketio.run(app, host="0.0.0.0", port=port, debug=False)
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", 5000)), debug=True)
