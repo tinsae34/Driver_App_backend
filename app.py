@@ -273,68 +273,68 @@ def send_otp():
     print(f"OTP sent to {phone}: {otp}")
     return jsonify({"success": True, "message": "OTP sent", "phone": phone, "driver_type": driver.get("driver_type", "official")})
 
-@app.route("/api/driver/verify_otp", methods=["OPTIONS"])
-def verify_otp_options():
-    # Manually handle the browser's "Is it okay to post?" check
-    response = app.make_default_options_response()
-    response.headers["Access-Control-Allow-Origin"] = "*"
-    response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
-    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
-    return response, 204
-
-@app.post("/api/driver/verify_otp")
+@app.route("/api/driver/verify_otp", methods=["POST", "OPTIONS"])
 def verify_otp():
+    # 1. Handle CORS Preflight
+    if request.method == "OPTIONS":
+        response = app.make_default_options_response()
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+        return response, 204
+
     try:
-        # Use silent=True to prevent crashing on empty bodies
         data = request.get_json(silent=True) or {}
         phone_raw = data.get("phone")
         otp_input = data.get("otp")
         fcm_token = data.get("fcm_token")
 
-        print(f"DEBUG: Verify attempt for {phone_raw} with OTP {otp_input}")
-
         if not phone_raw or not otp_input:
             return jsonify({"success": False, "message": "Phone and OTP required"}), 400
 
         phone = normalize_eth_phone(phone_raw)
+        print(f"DEBUG: Verifying {phone} with OTP {otp_input}")
+
         record = otps_collection.find_one({"phone": phone})
-        
         if not record:
-            return jsonify({"success": False, "message": "OTP not found or expired"}), 404
+            return jsonify({"success": False, "message": "No OTP request found for this number"}), 404
         
-        # Ensure we are comparing Apples to Apples
+        # 2. Fix Datetime Comparison (Aware vs Naive)
         now_utc = datetime.now(timezone.utc)
         db_expires_at = record["expires_at"]
         
-        # 🚨 FIX: Force UTC awareness if MongoDB returned a naive object
+        # Force MongoDB time to be UTC-Aware
         if db_expires_at.tzinfo is None:
             db_expires_at = db_expires_at.replace(tzinfo=timezone.utc)
-        else:
-            # Ensure it's converted to UTC if it has a different tzinfo
-            db_expires_at = db_expires_at.astimezone(timezone.utc)
 
         if now_utc > db_expires_at:
-            print(f"⚠️ Expired: {now_utc} > {db_expires_at}")
+            print(f"⚠️ OTP Expired for {phone}")
             return jsonify({"success": False, "message": "OTP expired"}), 400
             
         if str(record["otp"]) != str(otp_input):
             return jsonify({"success": False, "message": "Invalid OTP code"}), 400
 
+        # 3. Fetch Driver
         driver = drivers_collection.find_one({"phone": phone})
         if not driver:
-            return jsonify({"success": False, "message": "Driver phone not registered"}), 404
+            print(f"❌ Driver not found in DB for phone: {phone}")
+            return jsonify({"success": False, "message": "Driver not registered"}), 404
 
-        # Update FCM if provided
+        # 4. Background FCM Task (Wrapped to prevent hanging)
         if fcm_token:
-            # We use a try/except inside the thread to prevent it from killing the main response
-            def bg_task():
+            def bg_fcm():
                 try:
-                    save_driver_fcm_token({"phone": phone}, fcm_token)
+                    # Logic to update token and send welcome push
+                    drivers_collection.update_one({"phone": phone}, {"$set": {"fcm_token": fcm_token}})
+                    send_fcm_push_safe(fcm_token, "✅ Login Successful", "Welcome back to Tolo!")
                 except Exception as e:
-                    print(f"Background FCM Error: {e}")
-            gevent.spawn(bg_task)
+                    print(f"Non-critical Background FCM Error: {e}")
+            gevent.spawn(bg_fcm)
 
+        # Clean up used OTP
         otps_collection.delete_one({"_id": record["_id"]})
+
+        print(f"✅ Successful login for: {driver.get('name')}")
 
         return jsonify({
             "success": True,
@@ -347,9 +347,10 @@ def verify_otp():
                 "fcm_token": fcm_token or driver.get("fcm_token")
             }
         })
+
     except Exception as e:
-        print(f"🔥 verify_otp crash: {str(e)}")
-        return jsonify({"success": False, "message": f"Server Error: {str(e)}"}), 500
+        print(f"🔥 CRITICAL: verify_otp crashed: {str(e)}")
+        return jsonify({"success": False, "message": "Internal Server Error"}), 500
 #UPDATE TOKEN
 @app.post("/api/driver/update-token")
 def update_push_token():
