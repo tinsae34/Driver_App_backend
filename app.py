@@ -271,7 +271,18 @@ def send_otp():
         return jsonify({"success": False, "message": "Failed to send OTP"}), 500
 
     print(f"OTP sent to {phone}: {otp}")
-    return jsonify({"success": True, "message": "OTP sent", "phone": phone, "driver_type": driver.get("driver_type", "official")})
+    otp_count = otps_collection.count_documents({})
+    return jsonify({
+        "success": True, 
+        "message": "OTP sent", 
+        "phone": phone, 
+        "driver_type": driver.get("driver_type", "official"),
+        "debug": {
+            "otp_count": otp_count,
+            "db_name": otps_collection.database.name,
+            "collection_name": otps_collection.name
+        }
+    })
 
 
 
@@ -335,7 +346,7 @@ def verify_otp():
         # We return str(e) so you can see the REAL error in your app console
         print(f"🔥 CRITICAL ERROR in verify_otp: {e}")
         return jsonify({"success": False, "message": f"Server Error: {str(e)}"}), 500
-        
+
 #UPDATE TOKEN
 @app.post("/api/driver/update-token")
 def update_push_token():
