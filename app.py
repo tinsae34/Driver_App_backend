@@ -1,6 +1,6 @@
 from gevent import monkey
 monkey.patch_all()
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import os
 from flask import Flask, request, jsonify
 from flask.cli import load_dotenv
@@ -244,11 +244,16 @@ def send_otp():
         return jsonify({"success": False, "message": "Driver not found"}), 404
 
     otp = str(random.randint(1000, 9999))
-    expires_at = datetime.utcnow() + timedelta(minutes=5)
-    print(f"🎫 Generated OTP for {phone}: {otp} (Expires: {expires_at})")
+    now_utc = datetime.now(timezone.utc)
+    expires_at = now_utc + timedelta(minutes=10) 
+    
+    print(f"🎫 Generated OTP for {phone}: {otp} (Expires UTC: {expires_at})")
 
-    otps_collection.update_one({"phone": phone}, {"$set": {"otp": otp, "expires_at": expires_at}}, upsert=True)
-
+    otps_collection.update_one(
+        {"phone": phone}, 
+        {"$set": {"otp": otp, "expires_at": expires_at}}, 
+        upsert=True
+    )
     try:
         url = "https://api.afromessage.com/api/send"
         params = {
@@ -268,6 +273,8 @@ def send_otp():
     print(f"OTP sent to {phone}: {otp}")
     return jsonify({"success": True, "message": "OTP sent", "phone": phone, "driver_type": driver.get("driver_type", "official")})
 
+
+
 @app.post("/api/driver/verify_otp")
 def verify_otp():
     try:
@@ -285,7 +292,18 @@ def verify_otp():
         if not record:
             return jsonify({"success": False, "message": "OTP not found"}), 404
         
-        if datetime.utcnow() > record["expires_at"]:
+        # 1. Get the current time in Aware UTC
+        now_utc = datetime.now(timezone.utc)
+        
+        # 2. Get the expiry time from DB and ensure it is Aware UTC
+        # MongoDB usually stores as UTC. If it comes out naive, we attach the UTC label.
+        db_expires_at = record["expires_at"]
+        if db_expires_at.tzinfo is None:
+            db_expires_at = db_expires_at.replace(tzinfo=timezone.utc)
+
+        # 3. Perform the comparison (Apples to Apples)
+        if now_utc > db_expires_at:
+            print(f"⚠️ OTP Expired: Now({now_utc}) > Expires({db_expires_at})")
             return jsonify({"success": False, "message": "OTP expired"}), 400
             
         if str(record["otp"]) != str(otp_input):
@@ -295,9 +313,11 @@ def verify_otp():
         if not driver:
             return jsonify({"success": False, "message": "Driver not found"}), 404
 
+        # Save FCM token in background if provided
         if fcm_token:
             gevent.spawn(save_driver_fcm_token, {"phone": phone}, fcm_token)
 
+        # Clean up used OTP
         otps_collection.delete_one({"_id": record["_id"]})
 
         return jsonify({
@@ -312,9 +332,10 @@ def verify_otp():
             }
         })
     except Exception as e:
+        # We return str(e) so you can see the REAL error in your app console
         print(f"🔥 CRITICAL ERROR in verify_otp: {e}")
-        return jsonify({"success": False, "message": "Internal Server Error"}), 500
-
+        return jsonify({"success": False, "message": f"Server Error: {str(e)}"}), 500
+        
 #UPDATE TOKEN
 @app.post("/api/driver/update-token")
 def update_push_token():
