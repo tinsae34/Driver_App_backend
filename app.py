@@ -27,7 +27,7 @@ firebase_admin.initialize_app(cred)
 
 # ----------------------- APP INIT -----------------------
 app = Flask(__name__)
-CORS(app)
+CORS(app, resources={r"/api/*": {"origins": "*"}})
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode='gevent', ping_timeout=60, ping_interval=25)
 
 client = MongoClient(MONGO_URI)
@@ -97,12 +97,12 @@ def send_fcm_push_safe(fcm_token, title, body, data=None):
         return False
         
 def save_driver_fcm_token(driver_filter, fcm_token):
-    if not fcm_token: return drivers_collection.find_one(driver_filter)
-    driver = drivers_collection.find_one(driver_filter)
-    if driver and send_fcm_push_safe(fcm_token, "Test", "Token validation", {"type": "TOKEN_TEST"}):
+    if not fcm_token: return
+    try:
         drivers_collection.update_one(driver_filter, {"$set": {"fcm_token": fcm_token}})
-        driver["fcm_token"] = fcm_token
-    return driver
+        send_fcm_push_safe(fcm_token, "✅ Login Successful", "Welcome back to Tolo Delivery!")
+    except Exception as e:
+        print(f"❌ Error saving token: {e}")
 
 
 @app.get("/api/health")
@@ -112,7 +112,7 @@ def health_check():
 # ----------------------- DRIVER LOGIN -----------------------
 @app.post("/api/driver/login")
 def driver_login():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     driver_id = data.get("driver_id")
     fcm_token = data.get("fcm_token")
 
@@ -124,7 +124,8 @@ def driver_login():
         return jsonify({"success": False, "message": "Invalid driver ID"}), 404
 
     if fcm_token:
-        driver = save_driver_fcm_token({"id": driver_id}, fcm_token)
+        save_driver_fcm_token({"id": driver_id}, fcm_token)
+        driver["fcm_token"] = fcm_token
     driver["_id"] = str(driver["_id"])
 
     return jsonify({
@@ -249,54 +250,52 @@ def send_otp():
 
 @app.post("/api/driver/verify_otp")
 def verify_otp():
-    data = request.json
-    phone_raw = data.get("phone")
-    otp_input = data.get("otp")
-    fcm_token = data.get("fcm_token")
+    try:
+        data = request.get_json(silent=True) or {}
+        phone_raw = data.get("phone")
+        otp_input = data.get("otp")
+        fcm_token = data.get("fcm_token")
 
-    if not phone_raw or not otp_input:
-        return jsonify({"success": False, "message": "Phone and OTP required"}), 400
+        if not phone_raw or not otp_input:
+            return jsonify({"success": False, "message": "Phone and OTP required"}), 400
 
-    phone = normalize_eth_phone(phone_raw)
-    record = otps_collection.find_one({"phone": phone})
-    if not record:
-        print(f"❌ OTP verify failed: No record for {phone}")
-        return jsonify({"success": False, "message": "OTP not found"}), 404
-    
-    print(f"🔍 Verifying OTP for {phone}. Record: {record['otp']}, Input: {otp_input}")
-    
-    if datetime.utcnow() > record["expires_at"]:
-        print(f"❌ OTP verify failed: Expired at {record['expires_at']}")
-        return jsonify({"success": False, "message": "OTP expired"}), 400
+        phone = normalize_eth_phone(phone_raw)
+        record = otps_collection.find_one({"phone": phone})
         
-    if str(record["otp"]) != str(otp_input):
-        print(f"❌ OTP verify failed: Invalid match ({record['otp']} vs {otp_input})")
-        return jsonify({"success": False, "message": "Invalid OTP"}), 400
+        if not record:
+            return jsonify({"success": False, "message": "OTP not found"}), 404
+        
+        if datetime.utcnow() > record["expires_at"]:
+            return jsonify({"success": False, "message": "OTP expired"}), 400
+            
+        if str(record["otp"]) != str(otp_input):
+            return jsonify({"success": False, "message": "Invalid OTP"}), 400
 
-    # driver_type is managed by admin panel — read from DB, do NOT overwrite
-    driver = save_driver_fcm_token({"phone": phone}, fcm_token)
-    
-    if not driver:
-        return jsonify({"success": False, "message": "Driver not found in database"}), 404
+        driver = drivers_collection.find_one({"phone": phone})
+        if not driver:
+            return jsonify({"success": False, "message": "Driver not found"}), 404
 
-    # Clean up the used OTP
-    otps_collection.delete_one({"_id": record["_id"]})
+        if fcm_token:
+            gevent.spawn(save_driver_fcm_token, {"phone": phone}, fcm_token)
 
-    if fcm_token:
-        send_fcm_push_safe(fcm_token, "✅ Login Successful", f"Welcome back, {driver.get('name')}!", {"type": "LOGIN_SUCCESS"})
+        otps_collection.delete_one({"_id": record["_id"]})
 
-    return jsonify({
-        "success": True,
-        "driver": {
-            "mongodb_id": str(driver["_id"]),
-            "driver_type": driver.get("driver_type", "official"),  # always from DB
-            "name": driver.get("name"),
-            "phone": driver.get("phone"),
-            "vehicle_plate": driver.get("vehicle_plate"),
-            "fcm_token": driver.get("fcm_token")
-        }
-    })
-# ----------------------- UPDATE TOKEN -----------------------
+        return jsonify({
+            "success": True,
+            "driver": {
+                "mongodb_id": str(driver["_id"]),
+                "driver_type": driver.get("driver_type", "official"),
+                "name": driver.get("name"),
+                "phone": driver.get("phone"),
+                "vehicle_plate": driver.get("vehicle_plate"),
+                "fcm_token": fcm_token or driver.get("fcm_token")
+            }
+        })
+    except Exception as e:
+        print(f"🔥 CRITICAL ERROR in verify_otp: {e}")
+        return jsonify({"success": False, "message": "Internal Server Error"}), 500
+
+#UPDATE TOKEN
 @app.post("/api/driver/update-token")
 def update_push_token():
     data = request.json
@@ -316,20 +315,18 @@ def update_push_token():
 
     return jsonify({"success": True, "message": "FCM token updated"})
 
-# ----------------------- STATUS SYNC -----------------------
+#STATUS SYNC 
 @app.post("/api/driver/<driver_id>/status")
 def update_driver_status(driver_id):
     data = request.json
     is_online = data.get("is_online", False)
 
     try:
-        # 1. Update our MongoDB
         drivers_collection.update_one(
             {"_id": ObjectId(driver_id)},
             {"$set": {"is_online": is_online}}
         )
 
-        # 2. Notify Dashboard Backend (Node.js)
         NODE_BACKEND_URL = "https://backend-production-4394.up.railway.app"
         try:
             requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-status-sync", json={
@@ -344,7 +341,7 @@ def update_driver_status(driver_id):
         print(f"❌ Status Update Error: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
-# ----------------------- INTERNAL NOTIFY -----------------------
+# INTERNAL NOTIFY 
 @app.post("/api/internal/notify_driver")
 def internal_notify_driver():
     data = request.json
@@ -390,8 +387,6 @@ def internal_notify_driver():
             print(f"❌ Background FCM failed: {e}")
 
     
-    gevent.spawn(send_fcm_background, driver_id, delivery)
-
     gevent.spawn(send_fcm_background, driver_id, delivery)
 
     return jsonify({"success": True})
@@ -490,7 +485,7 @@ def reject_order(order_id):
             {"$set": {
                 "status": "rejected", 
                 "rejected_at": forced_now,
-                "assigned_driver_id": None # Driver is no longer assigned to this
+                "assigned_driver_id": None 
             }}
         )
         sync_data = {"order_id": str(order_id), "status": "rejected", "rejected_at": forced_now.isoformat()}
@@ -529,7 +524,7 @@ def update_driver_balance(driver_mongo_id):
 # ----------------------- SOCKET.IO -----------------------
 @socketio.on('join_driver')
 def handle_join_driver(data):
-    driver_id = str(data.get('driver_id'))  # <- force string
+    driver_id = str(data.get('driver_id'))  
     if driver_id:
         join_room(driver_id)
         print(f"📡 Socket: Driver {driver_id} joined room.")
