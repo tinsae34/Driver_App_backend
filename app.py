@@ -468,6 +468,28 @@ def accept_order(order_id):
         print(f"Accept Order Error: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
+# ----------------------- PICKUP ORDER -----------------------
+@app.post("/api/orders/<order_id>/pickup")
+def pickup_order(order_id):
+    try:
+        order = ordersCol.find_one({"_id": ObjectId(order_id)})
+        if not order:
+            return jsonify({"success": False, "message": "Order not found"}), 404
+
+        ordersCol.update_one({"_id": ObjectId(order_id)}, {"$set": {"status": "picked_up", "picked_up_at": get_forced_local_time()}})
+        sync_data = {"order_id": str(order_id), "status": "picked_up"}
+
+        socketio.emit('order_status_updated', sync_data)
+        try:
+            requests.post("https://backend-production-4394.up.railway.app/api/status-sync", json=sync_data, timeout=2)
+        except Exception as e:
+            print(f"Sync to Node failed: {e}")
+
+        return jsonify({"success": True})
+    except Exception as e:
+        print(f"Error in pickup_order: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
 # ----------------------- COMPLETE ORDER -----------------------
 @app.post("/api/orders/<order_id>/complete")
 def complete_order(order_id):
