@@ -273,16 +273,8 @@ def send_otp():
     print(f"OTP sent to {phone}: {otp}")
     return jsonify({"success": True, "message": "OTP sent", "phone": phone, "driver_type": driver.get("driver_type", "official")})
 
-@app.route("/api/driver/verify_otp", methods=["POST"])
+@app.post("/api/driver/verify_otp")
 def verify_otp():
-    # 1. Handle CORS Preflight
-    if request.method == "OPTIONS":
-        response = app.make_default_options_response()
-        response.headers["Access-Control-Allow-Origin"] = "*"
-        response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
-        return response, 204
-
     try:
         data = request.get_json(silent=True) or {}
         phone_raw = data.get("phone")
@@ -290,10 +282,11 @@ def verify_otp():
         fcm_token = data.get("fcm_token")
 
         if not phone_raw or not otp_input:
+            print("⚠️ Missing phone or OTP in request")
             return jsonify({"success": False, "message": "Phone and OTP required"}), 400
 
         phone = normalize_eth_phone(phone_raw)
-        print(f"DEBUG: Verifying {phone} with OTP {otp_input}")
+        print(f"DEBUG: Verifying phone={phone} (normalized from {phone_raw}) with OTP {otp_input}")
 
         record = otps_collection.find_one({"phone": phone})
         if not record:
