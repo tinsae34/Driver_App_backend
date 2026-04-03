@@ -273,7 +273,14 @@ def send_otp():
     print(f"OTP sent to {phone}: {otp}")
     return jsonify({"success": True, "message": "OTP sent", "phone": phone, "driver_type": driver.get("driver_type", "official")})
 
-
+@app.route("/api/driver/verify_otp", methods=["OPTIONS"])
+def verify_otp_options():
+    # Manually handle the browser's "Is it okay to post?" check
+    response = app.make_default_options_response()
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    return response, 204
 
 @app.post("/api/driver/verify_otp")
 def verify_otp():
@@ -295,15 +302,19 @@ def verify_otp():
         if not record:
             return jsonify({"success": False, "message": "OTP not found or expired"}), 404
         
-        # Ensure we are comparing UTC to UTC
+        # Ensure we are comparing Apples to Apples
         now_utc = datetime.now(timezone.utc)
         db_expires_at = record["expires_at"]
         
-        # Force the DB time to be UTC-aware if it isn't
+        # 🚨 FIX: Force UTC awareness if MongoDB returned a naive object
         if db_expires_at.tzinfo is None:
             db_expires_at = db_expires_at.replace(tzinfo=timezone.utc)
+        else:
+            # Ensure it's converted to UTC if it has a different tzinfo
+            db_expires_at = db_expires_at.astimezone(timezone.utc)
 
         if now_utc > db_expires_at:
+            print(f"⚠️ Expired: {now_utc} > {db_expires_at}")
             return jsonify({"success": False, "message": "OTP expired"}), 400
             
         if str(record["otp"]) != str(otp_input):
