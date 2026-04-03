@@ -404,7 +404,7 @@ def internal_notify_driver():
     driver_id = str(data.get("driver_id", "")).strip()
     delivery_id = str(data.get("delivery_id", "")).strip()
     
-    print(f"📡 Python received notification request for Order: {delivery_id} (Target Driver: {driver_id or 'ALL'})")
+    print(f"📡 Python received request for Order: {delivery_id}")
 
     try:
         delivery = ordersCol.find_one({"_id": ObjectId(delivery_id)}) or ordersCol.find_one({"_id": delivery_id})
@@ -424,37 +424,26 @@ def internal_notify_driver():
 
     cleaned_delivery = serialize_mongo(delivery)
 
-    # 1. Socket Emit
+    # 1. Fast Socket Emit (Critical Path)
     try:
-        if driver_id:
-            # Targeted emit to specific driver room
-            socketio.emit("new_delivery", cleaned_delivery, room=str(driver_id))
-            print(f"🚀 Socket: Targeted emit for Driver {driver_id}")
-        else:
-            # Global broadcast to all connected drivers
-            socketio.emit("new_delivery", cleaned_delivery)
-            print("🚀 Socket: Global broadcast for unassigned delivery")
+        socketio.emit("new_delivery", cleaned_delivery, room=str(driver_id))
+        print(f"🚀 Socket emitted for Driver {driver_id}")
     except Exception as e:
         print(f"❌ Socket emission failed: {e}")
 
-    # 2. Async FCM (Only if driver_id provided)
-    if driver_id:
-        def send_fcm_background(d_id, d_obj):
-            try:
-                driver = drivers_collection.find_one({"_id": ObjectId(d_id)}) or drivers_collection.find_one({"_id": d_id})
-                if driver and driver.get("fcm_token"):
-                    send_fcm_push_safe(
-                        driver["fcm_token"], 
-                        "New Request! 📦", 
-                        f"Pickup: {d_obj.get('pickup', '')}", 
-                        {"orderId": str(delivery_id), "type": "NEW_ORDER"}
-                    )
-                else:
-                    print(f"⚠️ FCM push skipped: No token for driver {d_id}")
-            except Exception as e:
-                print(f"❌ Background FCM failed: {e}")
-        
-        gevent.spawn(send_fcm_background, driver_id, delivery)
+    # 2. Async FCM (Background Task)
+    def send_fcm_background(d_id, d_obj):
+        try:
+            driver = drivers_collection.find_one({"_id": ObjectId(d_id)}) or drivers_collection.find_one({"_id": d_id})
+            if driver and driver.get("fcm_token"):
+                send_fcm_push_safe(driver["fcm_token"], "New Request! 📦", f"Pickup: {d_obj.get('pickup', '')}", {"orderId": str(delivery_id), "type": "NEW_ORDER"})
+            else:
+                print(f"⚠️ FCM push skipped: No token for driver {d_id}")
+        except Exception as e:
+            print(f"❌ Background FCM failed: {e}")
+
+    
+    gevent.spawn(send_fcm_background, driver_id, delivery)
 
     return jsonify({"success": True})
 
