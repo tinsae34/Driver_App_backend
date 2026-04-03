@@ -273,7 +273,7 @@ def send_otp():
     print(f"OTP sent to {phone}: {otp}")
     return jsonify({"success": True, "message": "OTP sent", "phone": phone, "driver_type": driver.get("driver_type", "official")})
 
-@app.route("/api/driver/verify_otp", methods=["POST", "OPTIONS"])
+@app.route("/api/driver/verify_otp", methods=["POST"])
 def verify_otp():
     # 1. Handle CORS Preflight
     if request.method == "OPTIONS":
