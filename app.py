@@ -41,7 +41,14 @@ CORS(app, resources={
         ]
     }
 })
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='gevent', ping_timeout=60, ping_interval=25)
+socketio = SocketIO(
+    app, 
+    cors_allowed_origins="*", 
+    async_mode='gevent', 
+    ping_timeout=120, 
+    ping_interval=25,
+    manage_session=False 
+)
 
 client = MongoClient(MONGO_URI)
 
