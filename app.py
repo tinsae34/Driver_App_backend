@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import os
 from flask import Flask, request, jsonify
 from flask.cli import load_dotenv
-from flask_cors import CORS
+from flask_cors import CORS, cross_origin
 from flask_socketio import SocketIO, join_room
 from pymongo import MongoClient
 from bson.objectid import ObjectId
@@ -274,8 +274,10 @@ def send_otp():
     return jsonify({"success": True, "message": "OTP sent", "phone": phone, "driver_type": driver.get("driver_type", "official")})
 
 @app.post("/api/driver/verify_otp")
+@cross_origin()
 def verify_otp():
     try:
+        print(f"📥 Received verify_otp request. Content-Type: {request.content_type}")
         data = request.get_json(silent=True) or {}
         phone_raw = data.get("phone")
         otp_input = data.get("otp")
@@ -313,7 +315,7 @@ def verify_otp():
             print(f"❌ Driver not found in DB for phone: {phone}")
             return jsonify({"success": False, "message": "Driver not registered"}), 404
 
-        # 4. Background FCM Task (Wrapped to prevent hanging)
+        # 4. Background FCM Task (Use Socket.IO's task runner for stability)
         if fcm_token:
             def bg_fcm():
                 try:
@@ -322,14 +324,12 @@ def verify_otp():
                     send_fcm_push_safe(fcm_token, "✅ Login Successful", "Welcome back to Tolo!")
                 except Exception as e:
                     print(f"Non-critical Background FCM Error: {e}")
-            gevent.spawn(bg_fcm)
+            socketio.start_background_task(bg_fcm)
 
-        # Clean up used OTP
+        # Clean up used OTP code
         otps_collection.delete_one({"_id": record["_id"]})
 
-        print(f"✅ Successful login for: {driver.get('name')}")
-
-        return jsonify({
+        data_to_return = {
             "success": True,
             "driver": {
                 "mongodb_id": str(driver["_id"]),
@@ -339,7 +339,9 @@ def verify_otp():
                 "vehicle_plate": driver.get("vehicle_plate"),
                 "fcm_token": fcm_token or driver.get("fcm_token")
             }
-        })
+        }
+        print(f"✅ Successful login for: {driver.get('name')}. Sending response.")
+        return jsonify(data_to_return)
 
     except Exception as e:
         print(f"🔥 CRITICAL: verify_otp crashed: {str(e)}")
