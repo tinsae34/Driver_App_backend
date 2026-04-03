@@ -25,13 +25,22 @@ DB_NAME = os.getenv("MONGO_DB_NAME", "drivers")
 cred = credentials.Certificate("firebase-key1.json")
 firebase_admin.initialize_app(cred)
 
-# ----------------------- APP INIT -----------------------
+
 app = Flask(__name__)
-CORS(app, resources={r"/api/*": {
-    "origins": "*",
-    "methods": ["GET", "POST", "OPTIONS"],
-    "allow_headers": ["Content-Type", "Authorization"]
-}})
+CORS(app, resources={
+    r"/api/*": {
+        "origins": [
+            "https://front1-production-a03b.up.railway.app", 
+            "*" 
+        ],
+        "methods": ["GET", "POST", "OPTIONS", "PUT", "DELETE"],
+        "allow_headers": [
+            "Content-Type", 
+            "Authorization", 
+            "x-internal-key"
+        ]
+    }
+})
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode='gevent', ping_timeout=60, ping_interval=25)
 
 client = MongoClient(MONGO_URI)
