@@ -260,7 +260,7 @@ def send_otp():
             "from": SENDER_ID,
             "sender": "Tolo ET",
             "to": phone,
-            "message": f"Your Tolo Delivery OTP is: {otp}",
+            "message": f"OTP: {otp}",
             "callback": ""
         }
         headers = {"Authorization": f"Bearer {AFRO_MESSAGE_API_KEY}"}
