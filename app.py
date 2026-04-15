@@ -187,6 +187,44 @@ def driver_stats(driver_mongo_id):
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
+# ----------------------- DRIVER WALLET -----------------------
+@app.get("/api/driver/<driver_mongo_id>/wallet")
+def get_driver_wallet(driver_mongo_id):
+    try:
+        driver = drivers_collection.find_one({"_id": ObjectId(driver_mongo_id)})
+        if not driver:
+            return jsonify({"success": False, "message": "Driver not found"}), 404
+        
+        return jsonify({
+            "success": True,
+            "balance": driver.get("balance", 0)
+        })
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+@app.post("/api/internal/wallet_update")
+def internal_wallet_update():
+    """
+    Sync wallet update from Node.js dashboard.
+    Broadcasts 'wallet_updated' to the specific driver's app.
+    """
+    data = request.json
+    driver_id = data.get("driver_id")
+    balance = data.get("balance")
+
+    if not driver_id:
+        return jsonify({"success": False, "message": "driver_id required"}), 400
+
+    payload = {
+        "driver_id": str(driver_id),
+        "balance": balance,
+        "updated_at": datetime.now().isoformat()
+    }
+
+    socketio.emit("wallet_updated", payload, room=str(driver_id))
+    print(f"💰 Sync: Broadcasted wallet update for driver {driver_id}: {balance}")
+    return jsonify({"success": True})
+
 # ----------------------- DELIVERY ASSIGN -----------------------
 @app.post("/api/delivery/assign")
 def assign_delivery():
@@ -260,7 +298,7 @@ def send_otp():
             "from": SENDER_ID,
             "sender": "Tolo ET",
             "to": phone,
-            "message": f"OTP: {otp}",
+            "message": f"Your Tolo Delivery OTP is: {otp}",
             "callback": ""
         }
         headers = {"Authorization": f"Bearer {AFRO_MESSAGE_API_KEY}"}
