@@ -668,6 +668,17 @@ def handle_update_location(data):
             'latitude': lat,
             'longitude': lng
         }, room='admin_room')
+        
+        # Forward to Node.js backend so dashboard gets it
+        NODE_BACKEND_URL = "https://backend-production-4394.up.railway.app"
+        try:
+            requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-location", json={
+                "driver_id": str(driver_id),
+                "latitude": lat,
+                "longitude": lng
+            }, timeout=2)
+        except Exception as e:
+            print(f"⚠️ Failed to forward location to Node backend: {e}")
 
 @socketio.on('disconnect')
 def handle_disconnect():
