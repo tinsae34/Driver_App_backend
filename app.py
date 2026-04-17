@@ -59,6 +59,9 @@ db_drivers = client["drivers"]
 drivers_collection = db_drivers["drivers"]
 otps_collection = db_drivers["otps"]
 
+# Global store for live driver locations
+driver_locations = {}
+
 # ----------------------- HELPER -----------------------
 def get_forced_local_time():
     import pytz
@@ -641,24 +644,34 @@ def handle_join_driver(data):
         print(f"📡 Socket: Driver {driver_id} joined room.")
 
 
-@socketio.on('driver_location')
-def handle_driver_location(data):
-    driver_id = data.get('driver_id')
-    lat = data.get('lat')
-    lng = data.get('lng')
-    if not driver_id or lat is None or lng is None:
-        return
-    # Broadcast to all dashboard clients
-    socketio.emit('driver_location_update', {
-        'driver_id': str(driver_id),
-        'lat': lat,
-        'lng': lng,
-    })
+@socketio.on('join_admin_room')
+def handle_join_admin_room():
+    join_room('admin_room')
+    print("📡 Socket: Admin dashboard joined admin_room. Sending initial driver locations.")
+    socketio.emit('initial_locations', driver_locations, room=request.sid)
 
+@socketio.on('update_location')
+def handle_update_location(data):
+    driver_id = data.get('driver_id')
+    lat = data.get('latitude')
+    lng = data.get('longitude')
+    
+    if driver_id and lat is not None and lng is not None:
+        driver_locations[str(driver_id)] = {
+            'latitude': lat,
+            'longitude': lng,
+            'updated_at': datetime.now().isoformat()
+        }
+        # Broadcast to admin room
+        socketio.emit('driver_location_update', {
+            'driver_id': str(driver_id),
+            'latitude': lat,
+            'longitude': lng
+        }, room='admin_room')
 
 @socketio.on('disconnect')
 def handle_disconnect():
-    print("🔌 Socket: A driver disconnected.")
+    print("🔌 Socket: A client disconnected.")
 
 # ----------------------- RUN -----------------------
 if __name__ == "__main__":
