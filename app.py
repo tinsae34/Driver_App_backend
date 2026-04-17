@@ -2,6 +2,7 @@ from gevent import monkey
 monkey.patch_all()
 from datetime import datetime, timedelta, timezone
 import os
+import json
 from flask import Flask, request, jsonify
 from flask.cli import load_dotenv
 from flask_cors import CORS, cross_origin
@@ -10,6 +11,7 @@ from pymongo import MongoClient
 from bson.objectid import ObjectId
 import random
 import requests
+import redis
 import firebase_admin
 from firebase_admin import credentials, messaging
 import gevent
@@ -21,6 +23,18 @@ AFRO_MESSAGE_API_KEY = os.getenv("AFRO_MESSAGE_API_KEY")
 SENDER_ID = os.getenv("AFRO_SENDER_ID")
 MONGO_URI = os.getenv("MONGO_URI")
 DB_NAME = os.getenv("MONGO_DB_NAME", "drivers")
+
+# Redis for location pub/sub
+REDIS_URL = os.getenv("REDIS_URL")
+redis_client = None
+if REDIS_URL:
+    try:
+        redis_client = redis.from_url(REDIS_URL, decode_responses=True)
+        redis_client.ping()
+        print("✅ Redis connected")
+    except Exception as e:
+        print(f"⚠️ Redis connection failed: {e}")
+        redis_client = None
 
 cred = credentials.Certificate("firebase-key1.json")
 firebase_admin.initialize_app(cred)
@@ -655,30 +669,46 @@ def handle_update_location(data):
     driver_id = data.get('driver_id')
     lat = data.get('latitude')
     lng = data.get('longitude')
-    
+
     if driver_id and lat is not None and lng is not None:
         driver_locations[str(driver_id)] = {
             'latitude': lat,
             'longitude': lng,
             'updated_at': datetime.now().isoformat()
         }
-        # Broadcast to admin room
+        # Broadcast to admin room (direct Python clients)
         socketio.emit('driver_location_update', {
             'driver_id': str(driver_id),
             'latitude': lat,
             'longitude': lng
         }, room='admin_room')
-        
-        # Forward to Node.js backend so dashboard gets it
-        NODE_BACKEND_URL = "https://backend-production-4394.up.railway.app"
-        try:
-            requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-location", json={
-                "driver_id": str(driver_id),
-                "latitude": lat,
-                "longitude": lng
-            }, timeout=2)
-        except Exception as e:
-            print(f"⚠️ Failed to forward location to Node backend: {e}")
+
+        # Publish to Redis — Node.js picks this up and broadcasts to dashboard
+        if redis_client:
+            try:
+                redis_client.publish('driver_location', json.dumps({
+                    'driver_id': str(driver_id),
+                    'latitude': lat,
+                    'longitude': lng,
+                    'timestamp': datetime.now().isoformat()
+                }))
+            except Exception as e:
+                print(f"⚠️ Redis publish failed, falling back to HTTP: {e}")
+                # Fallback to HTTP if Redis fails
+                try:
+                    requests.post("https://backend-production-4394.up.railway.app/api/internal/driver-location", json={
+                        "driver_id": str(driver_id), "latitude": lat, "longitude": lng
+                    }, timeout=2)
+                except Exception:
+                    pass
+        else:
+            # No Redis — use HTTP fallback
+            try:
+                requests.post("https://backend-production-4394.up.railway.app/api/internal/driver-location", json={
+                    "driver_id": str(driver_id), "latitude": lat, "longitude": lng
+                }, timeout=2)
+            except Exception as e:
+                print(f"⚠️ HTTP fallback failed: {e}")
 
 @socketio.on('disconnect')
 def handle_disconnect():
