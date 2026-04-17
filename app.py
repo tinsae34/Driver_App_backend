@@ -641,6 +641,21 @@ def handle_join_driver(data):
         print(f"📡 Socket: Driver {driver_id} joined room.")
 
 
+@socketio.on('driver_location')
+def handle_driver_location(data):
+    driver_id = data.get('driver_id')
+    lat = data.get('lat')
+    lng = data.get('lng')
+    if not driver_id or lat is None or lng is None:
+        return
+    # Broadcast to all dashboard clients
+    socketio.emit('driver_location_update', {
+        'driver_id': str(driver_id),
+        'lat': lat,
+        'lng': lng,
+    })
+
+
 @socketio.on('disconnect')
 def handle_disconnect():
     print("🔌 Socket: A driver disconnected.")
