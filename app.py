@@ -594,6 +594,21 @@ def complete_order(order_id):
         except Exception as e:
             print(f"Sync to Node failed: {e}")
 
+        # Deduct 15% commission from driver wallet
+        try:
+            price = float(order.get("price") or 0)
+            driver_id = order.get("assigned_driver_id")
+            if price > 0 and driver_id:
+                deduction = round(price * 0.15, 2)
+                requests.post(
+                    "https://backend-production-4394.up.railway.app/api/drivers/wallet/update",
+                    json={"driver_id": str(driver_id), "amount": -deduction},
+                    timeout=3
+                )
+                print(f"💸 Deducted {deduction} ETB (15% of {price}) from driver {driver_id}")
+        except Exception as e:
+            print(f"⚠️ Wallet deduction failed: {e}")
+
         return jsonify({"success": True})
     except Exception as e:
         print(f"Error in complete_order: {e}")
