@@ -665,12 +665,16 @@ def update_driver_balance(driver_mongo_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 # ----------------------- SOCKET.IO -----------------------
+# Track sid -> driver_id for disconnect handling
+sid_to_driver = {}
+
 @socketio.on('join_driver')
 def handle_join_driver(data):
-    driver_id = str(data.get('driver_id'))  
+    driver_id = str(data.get('driver_id'))
     if driver_id:
         join_room(driver_id)
-        print(f"📡 Socket: Driver {driver_id} joined room.")
+        sid_to_driver[request.sid] = driver_id
+        print(f"📡 Socket: Driver {driver_id} joined room (sid={request.sid})")
 
 
 @socketio.on('join_admin_room')
@@ -728,14 +732,8 @@ def handle_update_location(data):
 
 @socketio.on('disconnect')
 def handle_disconnect():
-    print("🔌 Socket: A client disconnected.")
-    # Find which driver this socket belonged to and mark offline
-    driver_id = None
-    for room in socketio.server.manager.get_rooms(request.sid, '/'):
-        # Rooms are named after driver_id when they join
-        if room != request.sid:
-            driver_id = room
-            break
+    driver_id = sid_to_driver.pop(request.sid, None)
+    print(f"🔌 Socket: Client disconnected (sid={request.sid}, driver={driver_id})")
 
     if driver_id:
         try:
@@ -744,7 +742,6 @@ def handle_disconnect():
                 {"$set": {"is_online": False}}
             )
             print(f"🔴 Driver {driver_id} marked offline on disconnect")
-            # Notify Node.js backend to update dashboard
             NODE_BACKEND_URL = "https://backend-production-4394.up.railway.app"
             try:
                 requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-status-sync", json={
