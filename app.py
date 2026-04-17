@@ -669,6 +669,7 @@ def handle_update_location(data):
     driver_id = data.get('driver_id')
     lat = data.get('latitude')
     lng = data.get('longitude')
+    print(f"📍 update_location received: driver={driver_id} lat={lat} lng={lng}")
 
     if driver_id and lat is not None and lng is not None:
         driver_locations[str(driver_id)] = {
