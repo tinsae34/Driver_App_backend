@@ -714,6 +714,32 @@ def handle_update_location(data):
 @socketio.on('disconnect')
 def handle_disconnect():
     print("🔌 Socket: A client disconnected.")
+    # Find which driver this socket belonged to and mark offline
+    driver_id = None
+    for room in socketio.server.manager.get_rooms(request.sid, '/'):
+        # Rooms are named after driver_id when they join
+        if room != request.sid:
+            driver_id = room
+            break
+
+    if driver_id:
+        try:
+            drivers_collection.update_one(
+                {"_id": ObjectId(driver_id)},
+                {"$set": {"is_online": False}}
+            )
+            print(f"🔴 Driver {driver_id} marked offline on disconnect")
+            # Notify Node.js backend to update dashboard
+            NODE_BACKEND_URL = "https://backend-production-4394.up.railway.app"
+            try:
+                requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-status-sync", json={
+                    "driver_id": driver_id,
+                    "is_online": False
+                }, timeout=2)
+            except Exception as e:
+                print(f"⚠️ Failed to notify dashboard of offline status: {e}")
+        except Exception as e:
+            print(f"⚠️ Failed to mark driver offline: {e}")
 
 # ----------------------- RUN -----------------------
 if __name__ == "__main__":
