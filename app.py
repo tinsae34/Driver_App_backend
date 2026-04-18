@@ -59,8 +59,8 @@ socketio = SocketIO(
     app, 
     cors_allowed_origins="*", 
     async_mode='gevent', 
-    ping_timeout=120, 
-    ping_interval=25,
+    ping_timeout=15,
+    ping_interval=10,
     manage_session=False 
 )
 
