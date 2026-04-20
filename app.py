@@ -280,6 +280,14 @@ def driver_deliveries(driver_mongo_id):
     deliveries = list(ordersCol.find({"assigned_driver_id": driver_mongo_id}))
     for d in deliveries:
         d["_id"] = str(d["_id"])
+        # Serialize datetime fields with explicit +03:00 Addis Ababa offset.
+        # Without this, JavaScript parses naive datetimes as device-local time,
+        # which causes yesterday's late-night orders to appear as "today" if the
+        # device clock or server epoch is even slightly off.
+        for date_field in ("completed_at", "accepted_at", "picked_up_at", "assigned_at", "rejected_at", "createdAt"):
+            val = d.get(date_field)
+            if val and isinstance(val, datetime):
+                d[date_field] = val.strftime("%Y-%m-%dT%H:%M:%S+03:00")
     return jsonify({"success": True, "deliveries": deliveries})
 
 # ----------------------- SEND OTP -----------------------
@@ -594,18 +602,23 @@ def complete_order(order_id):
         except Exception as e:
             print(f"Sync to Node failed: {e}")
 
-        # Deduct 15% commission from driver wallet
+        # Deduct 15% commission from driver wallet (outsource & walkman only)
         try:
             price = float(order.get("price") or 0)
             driver_id = order.get("assigned_driver_id")
             if price > 0 and driver_id:
-                deduction = round(price * 0.15, 2)
-                requests.post(
-                    "https://backend-production-4394.up.railway.app/api/drivers/wallet/update",
-                    json={"driver_id": str(driver_id), "amount": -deduction},
-                    timeout=3
-                )
-                print(f"💸 Deducted {deduction} ETB (15% of {price}) from driver {driver_id}")
+                driver_doc = drivers_collection.find_one({"_id": ObjectId(driver_id)})
+                driver_type = (driver_doc.get("driver_type", "official") if driver_doc else "official").lower()
+                if driver_type in ("outsource", "walkman"):
+                    deduction = round(price * 0.15, 2)
+                    requests.post(
+                        "https://backend-production-4394.up.railway.app/api/drivers/wallet/update",
+                        json={"driver_id": str(driver_id), "amount": -deduction},
+                        timeout=3
+                    )
+                    print(f"💸 Deducted {deduction} ETB (15% of {price}) from driver {driver_id} [{driver_type}]")
+                else:
+                    print(f"ℹ️ Skipped wallet deduction for official driver {driver_id}")
         except Exception as e:
             print(f"⚠️ Wallet deduction failed: {e}")
 
@@ -735,23 +748,24 @@ def handle_disconnect():
     driver_id = sid_to_driver.pop(request.sid, None)
     print(f"🔌 Socket: Client disconnected (sid={request.sid}, driver={driver_id})")
 
-    if driver_id:
-        try:
-            drivers_collection.update_one(
-                {"_id": ObjectId(driver_id)},
-                {"$set": {"is_online": False}}
-            )
-            print(f"🔴 Driver {driver_id} marked offline on disconnect")
-            NODE_BACKEND_URL = "https://backend-production-4394.up.railway.app"
-            try:
-                requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-status-sync", json={
-                    "driver_id": driver_id,
-                    "is_online": False
-                }, timeout=2)
-            except Exception as e:
-                print(f"⚠️ Failed to notify dashboard of offline status: {e}")
-        except Exception as e:
-            print(f"⚠️ Failed to mark driver offline: {e}")
+    # [REMOVED] Marking driver offline on disconnect causes issues with mobile backgrounding
+    # if driver_id:
+    #     try:
+    #         drivers_collection.update_one(
+    #             {"_id": ObjectId(driver_id)},
+    #             {"$set": {"is_online": False}}
+    #         )
+    #         print(f"🔴 Driver {driver_id} marked offline on disconnect")
+    #         NODE_BACKEND_URL = "https://backend-production-4394.up.railway.app"
+    #         try:
+    #             requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-status-sync", json={
+    #                 "driver_id": driver_id,
+    #                 "is_online": False
+    #             }, timeout=2)
+    #         except Exception as e:
+    #             print(f"⚠️ Failed to notify dashboard of offline status: {e}")
+    #     except Exception as e:
+    #         print(f"⚠️ Failed to mark driver offline: {e}")
 
 # ----------------------- RUN -----------------------
 if __name__ == "__main__":
