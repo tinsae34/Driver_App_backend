@@ -202,7 +202,37 @@ def driver_stats(driver_mongo_id):
             "canceled_deliveries": canceled_deliveries
         })
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        return jsonify({"success": False, "message": str(e)}), 500
+
+@app.post("/api/driver/<driver_mongo_id>/availability")
+def set_driver_availability(driver_mongo_id):
+    try:
+        data = request.get_json()
+        is_available = data.get("is_available", False)
+        
+        # 1. Update the database
+        drivers_collection.update_one(
+            {"_id": ObjectId(driver_mongo_id)},
+            {"$set": {
+                "is_working_today": is_available,
+                "last_availability_update": datetime.now()
+            }}
+        )
+        
+        # 2. Forward to Node.js Dashboard (Real-time Sync)
+        # Using the Node URL found in your frontend config
+        NODE_URL = "https://backend-production-4394.up.railway.app"
+        try:
+            requests.post(f"{NODE_URL}/api/internal/sync-availability", json={
+                "driver_id": driver_mongo_id,
+                "is_available": is_available
+            }, timeout=3)
+        except:
+            pass # Don't block the driver if the dashboard sync is slow
+            
+        return jsonify({"success": True})
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 500
 
 # ----------------------- DRIVER WALLET -----------------------
 @app.get("/api/driver/<driver_mongo_id>/wallet")
