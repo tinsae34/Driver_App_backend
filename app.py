@@ -65,14 +65,17 @@ CORS(app, resources={
         ]
     }
 })
-socketio = SocketIO(
-    app, 
-    cors_allowed_origins="*", 
-    async_mode='gevent', 
-    ping_timeout=15,
-    ping_interval=10,
-    manage_session=False 
-)
+socketio_kwargs = {
+    "cors_allowed_origins": "*",
+    "async_mode": 'gevent',
+    "ping_timeout": 15,
+    "ping_interval": 10,
+    "manage_session": False
+}
+if REDIS_URL and redis_client:
+    socketio_kwargs["message_queue"] = REDIS_URL
+
+socketio = SocketIO(app, **socketio_kwargs)
 
 client = MongoClient(MONGO_URI)
 
@@ -83,8 +86,39 @@ db_drivers = client["drivers"]
 drivers_collection = db_drivers["drivers"]
 otps_collection = db_drivers["otps"]
 
-# Global store for live driver locations
+# Global store for live driver locations (fallback)
 driver_locations = {}
+
+def get_all_driver_locations():
+    """Retrieve all driver locations from Redis, fallback to in-memory dict."""
+    if redis_client:
+        try:
+            locations = redis_client.hgetall("driver_locations")
+            return {d_id: json.loads(loc) for d_id, loc in locations.items()}
+        except Exception as e:
+            print(f"⚠️ Redis hgetall error: {e}")
+            return driver_locations
+    return driver_locations
+
+def save_driver_location(driver_id, lat, lng):
+    """Save driver location to Redis, fallback to in-memory dict."""
+    driver_id_str = str(driver_id)
+    loc_data = {
+        'latitude': lat,
+        'longitude': lng,
+        'updated_at': datetime.now(timezone.utc).isoformat()
+    }
+    
+    if redis_client:
+        try:
+            redis_client.hset("driver_locations", driver_id_str, json.dumps(loc_data))
+        except Exception as e:
+            print(f"⚠️ Redis hset error: {e}")
+            driver_locations[driver_id_str] = loc_data
+    else:
+        driver_locations[driver_id_str] = loc_data
+        
+    return loc_data
 
 # ----------------------- HELPER -----------------------
 def get_forced_local_time():
@@ -734,7 +768,8 @@ def handle_join_driver(data):
 def handle_join_admin_room():
     join_room('admin_room')
     print("📡 Socket: Admin dashboard joined admin_room. Sending initial driver locations.")
-    socketio.emit('initial_locations', driver_locations, room=request.sid)
+    locations = get_all_driver_locations()
+    socketio.emit('initial_locations', locations, room=request.sid)
 
 @socketio.on('update_location')
 def handle_update_location(data):
@@ -744,11 +779,8 @@ def handle_update_location(data):
     print(f"📍 update_location received: driver={driver_id} lat={lat} lng={lng}")
 
     if driver_id and lat is not None and lng is not None:
-        driver_locations[str(driver_id)] = {
-            'latitude': lat,
-            'longitude': lng,
-            'updated_at': datetime.now().isoformat()
-        }
+        loc_data = save_driver_location(driver_id, lat, lng)
+        
         # Broadcast to admin room (direct Python clients)
         socketio.emit('driver_location_update', {
             'driver_id': str(driver_id),
@@ -763,7 +795,7 @@ def handle_update_location(data):
                     'driver_id': str(driver_id),
                     'latitude': lat,
                     'longitude': lng,
-                    'timestamp': datetime.now().isoformat()
+                    'timestamp': loc_data['updated_at']
                 }))
             except Exception as e:
                 print(f"⚠️ Redis publish failed, falling back to HTTP: {e}")
