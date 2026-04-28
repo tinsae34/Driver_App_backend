@@ -36,7 +36,17 @@ if REDIS_URL:
         print(f"⚠️ Redis connection failed: {e}")
         redis_client = None
 
-cred = credentials.Certificate("firebase-key1.json")
+firebase_key_env = os.getenv("FIREBASE_KEY")
+if firebase_key_env:
+    try:
+        cred_dict = json.loads(firebase_key_env)
+        cred = credentials.Certificate(cred_dict)
+    except Exception as e:
+        print(f"⚠️ Failed to parse FIREBASE_KEY env var: {e}")
+        cred = credentials.Certificate("firebase-key1.json")
+else:
+    cred = credentials.Certificate("firebase-key1.json")
+
 firebase_admin.initialize_app(cred)
 
 
