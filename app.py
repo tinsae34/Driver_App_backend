@@ -265,7 +265,7 @@ def set_driver_availability(driver_mongo_id):
         
         # 2. Forward to Node.js Dashboard (Real-time Sync)
         # Using the Node URL found in your frontend config
-        NODE_URL = "https://backend-production-4394.up.railway.app"
+        NODE_URL = "https://dashboardbackend-production-9969.up.railway.app"
         try:
             requests.post(f"{NODE_URL}/api/internal/sync-availability", json={
                 "driver_id": driver_mongo_id,
@@ -515,7 +515,7 @@ def update_driver_status(driver_id):
             {"$set": {"is_online": is_online}}
         )
 
-        NODE_BACKEND_URL = "https://backend-production-4394.up.railway.app"
+        NODE_BACKEND_URL = "https://dashboardbackend-production-9969.up.railway.app/"
         try:
             requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-status-sync", json={
                 "driver_id": driver_id,
@@ -625,7 +625,7 @@ def accept_order(order_id):
             }
             socketio.emit('order_status_updated', sync_data)
             try:
-                requests.post("https://backend-production-4394.up.railway.app/api/status-sync", json=sync_data, timeout=2)
+                requests.post("https://dashboardbackend-production-9969.up.railway.app/api/status-sync", json=sync_data, timeout=2)
             except Exception as e:
                 print(f"Sync to Node failed: {e}")
 
@@ -649,7 +649,7 @@ def pickup_order(order_id):
 
         socketio.emit('order_status_updated', sync_data)
         try:
-            requests.post("https://backend-production-4394.up.railway.app/api/status-sync", json=sync_data, timeout=2)
+            requests.post("https://dashboardbackend-production-9969.up.railway.app/api/status-sync", json=sync_data, timeout=2)
         except Exception as e:
             print(f"Sync to Node failed: {e}")
 
@@ -672,7 +672,7 @@ def complete_order(order_id):
 
         socketio.emit('order_status_updated', sync_data)
         try:
-            requests.post("https://backend-production-4394.up.railway.app/api/status-sync", json=sync_data, timeout=2)
+            requests.post("https://dashboardbackend-production-9969.up.railway.app/api/status-sync", json=sync_data, timeout=2)
         except Exception as e:
             print(f"Sync to Node failed: {e}")
 
@@ -722,7 +722,7 @@ def reject_order(order_id):
 
         socketio.emit('order_status_updated', sync_data)
         try:
-            requests.post("https://backend-production-4394.up.railway.app/api/status-sync", json=sync_data, timeout=2)
+            requests.post("https://dashboardbackend-production-9969.up.railway.app/api/status-sync", json=sync_data, timeout=2)
         except Exception as e:
             print(f"Sync to Node failed: {e}")
 
@@ -801,7 +801,7 @@ def handle_update_location(data):
                 print(f"⚠️ Redis publish failed, falling back to HTTP: {e}")
                 # Fallback to HTTP if Redis fails
                 try:
-                    requests.post("https://backend-production-4394.up.railway.app/api/internal/driver-location", json={
+                    requests.post("https://dashboardbackend-production-9969.up.railway.app/api/internal/driver-location", json={
                         "driver_id": str(driver_id), "latitude": lat, "longitude": lng
                     }, timeout=2)
                 except Exception:
@@ -809,7 +809,7 @@ def handle_update_location(data):
         else:
             # No Redis — use HTTP fallback
             try:
-                requests.post("https://backend-production-4394.up.railway.app/api/internal/driver-location", json={
+                requests.post("https://dashboardbackend-production-9969.up.railway.app/api/internal/driver-location", json={
                     "driver_id": str(driver_id), "latitude": lat, "longitude": lng
                 }, timeout=2)
             except Exception as e:
