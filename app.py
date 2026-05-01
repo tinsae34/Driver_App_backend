@@ -126,7 +126,7 @@ def get_forced_local_time():
     import pytz
     addis_tz = pytz.timezone('Africa/Addis_Ababa')
     now_addis = datetime.now(addis_tz)
-    return now_addis.strftime("%Y-%m-%d %I:%M:%S ")
+    return now_addis.replace(tzinfo=None)
 
 def normalize_eth_phone(phone: str):
     phone = phone.strip()
@@ -615,7 +615,7 @@ def accept_order(order_id):
 
         if update_result.matched_count > 0:
             sync_data = {
-               
+                "_id": str(order_id),
                 "order_id": str(order_id),
                 "assigned_driver_id": driver_id,
                 "status": "accepted",
