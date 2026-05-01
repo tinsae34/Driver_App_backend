@@ -615,7 +615,7 @@ def accept_order(order_id):
 
         if update_result.matched_count > 0:
             sync_data = {
-                "_id": str(order_id),
+               
                 "order_id": str(order_id),
                 "assigned_driver_id": driver_id,
                 "status": "accepted",
