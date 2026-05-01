@@ -126,7 +126,7 @@ def get_forced_local_time():
     import pytz
     addis_tz = pytz.timezone('Africa/Addis_Ababa')
     now_addis = datetime.now(addis_tz)
-    return now_addis.replace(tzinfo=None)
+    return now_addis.strftime("%Y-%m-%d %I:%M:%S ")
 
 def normalize_eth_phone(phone: str):
     phone = phone.strip()
