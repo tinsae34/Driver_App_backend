@@ -5,6 +5,9 @@ from tolo_backend.services.fcm import save_driver_fcm_token
 from tolo_backend.utils.async_http import fire_and_forget
 from flask import current_app
 from datetime import datetime
+import gevent
+import time
+from tolo_backend.services.location import mark_driver_offline
 
 def login_driver(driver_id, fcm_token):
     driver = drivers_collection.find_one({"id": driver_id})
@@ -67,8 +70,6 @@ def monitor_heartbeats(redis_client, socketio):
     Scans Redis for drivers who haven't sent a heartbeat in over 3 minutes.
     If stale, marks them as offline and notifies the dashboard.
     """
-    import time
-    from tolo_backend.services.location import remove_driver_location
     
     while True:
         try:
@@ -80,12 +81,12 @@ def monitor_heartbeats(redis_client, socketio):
             now = time.time()
             
             for driver_id, last_seen in heartbeats.items():
-                if now - float(last_seen) > 180: # 3 minutes
+                if now - float(last_seen) > 75: # 75 seconds (2.5 missed heartbeats)
                     print(f"⚠️ Driver {driver_id} heartbeat stale. Marking offline.")
                     
                     # 1. Cleanup local/Redis state
                     redis_client.hdel("driver_heartbeats", driver_id)
-                    remove_driver_location(redis_client, driver_id)
+                    mark_driver_offline(redis_client, driver_id)
                     
                     # 2. Sync to DB & Dashboard
                     # Note: We need the app context for fire_and_forget

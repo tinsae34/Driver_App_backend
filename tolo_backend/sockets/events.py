@@ -70,6 +70,19 @@ def handle_update_location(data):
     # Emitting here too would send every update twice to dashboard clients.
 
 
+def _delayed_offline_check(app, driver_id):
+    import gevent
+    gevent.sleep(10)
+    with app.app_context():
+        last_seen = redis_client.hget("driver_heartbeats", driver_id)
+        if not last_seen or (time.time() - float(last_seen)) > 10:
+            print(f"🔴 Driver {driver_id} failed 10s reconnect window. Forcing offline.")
+            redis_client.hdel("driver_heartbeats", driver_id)
+            from tolo_backend.services.driver import update_status
+            update_status(driver_id, False)
+            socketio.emit("driver_status_updated", {"driver_id": driver_id, "is_online": False}, room="admin_room")
+
+
 @socketio.on("disconnect")
 def handle_disconnect():
     driver_id = _sid_to_driver.pop(request.sid, None)
@@ -78,6 +91,11 @@ def handle_disconnect():
         # so the map doesn't flicker on brief reconnects
         mark_driver_offline(redis_client, driver_id)
         print(f"🔌 Disconnected driver={driver_id}")
+        
+        # Start a 10s delayed task to forcefully mark offline if they don't reconnect
+        import gevent
+        app = current_app._get_current_object()
+        gevent.spawn(_delayed_offline_check, app, driver_id)
 
 
 def _http_location_fallback(driver_id: str, lat: float, lng: float):

@@ -61,11 +61,21 @@ def get_all_driver_locations(redis_client):
         return {}
     try:
         locations = redis_client.hgetall("driver_locations")
-        # Filter out any whose TTL sentinel has expired
+        if not locations:
+            return {}
+        pipe = redis_client.pipeline()
+        driver_ids = list(locations.keys())
+        for d_id in driver_ids:
+            pipe.exists(f"driver_location_ttl:{d_id}")
+        ttl_results = pipe.execute()
+
         active = {}
-        for d_id, loc in locations.items():
-            if redis_client.exists(f"driver_location_ttl:{d_id}"):
-                active[d_id] = json.loads(loc)
+        for d_id, is_active in zip(driver_ids, ttl_results):
+            if is_active:
+                try:
+                    active[d_id] = json.loads(locations[d_id])
+                except json.JSONDecodeError:
+                    pass  
         return active
     except Exception as e:
         print(f"⚠️ Failed to get all driver locations: {e}")
