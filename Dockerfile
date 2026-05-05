@@ -28,7 +28,7 @@ RUN addgroup --system appgroup && adduser --system appuser --ingroup appgroup
 USER appuser
 
 # Expose the port the app runs on
-EXPOSE $PORT
+EXPOSE 8080
 
 # Command to run the application using Gunicorn and Gevent
 CMD ["gunicorn", "-c", "gunicorn.config.py", "app:app"]
