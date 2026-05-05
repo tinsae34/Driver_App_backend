@@ -1,14 +1,5 @@
 import os
 
-# -------------------------------------------------------
-# Workers
-# Socket.IO + gevent: more than 1 worker requires Redis
-# message queue (you have it). But preload_app + gevent
-# monkey-patching conflict — keep workers = 1 and let
-# gevent's async I/O handle all concurrency instead.
-# For true multi-process: use eventlet or switch to
-# uvicorn/asgi. For now, 1 worker is correct.
-# -------------------------------------------------------
 workers = 1
 
 worker_class = "gevent"
@@ -23,19 +14,7 @@ timeout = 120
 keepalive = 5
 graceful_timeout = 30
 
-# -------------------------------------------------------
-# DO NOT set max_requests with Socket.IO
-# Worker recycling kills all active socket connections
-# on that worker — drivers get disconnected mid-delivery
-# -------------------------------------------------------
-# max_requests = 1000   ← removed
 
-# -------------------------------------------------------
-# preload_app must be False with gevent
-# gevent's monkey.patch_all() must run before any import
-# preload_app loads the app in the master (unpatched)
-# then forks — forked workers inherit broken patches
-# -------------------------------------------------------
 preload_app = False
 
 accesslog = "-"
