@@ -4,6 +4,9 @@ from tolo_backend.extensions import socketio, drivers_collection
 from tolo_backend.services.internal import notify_driver_logic, notify_all_drivers_logic
 from datetime import datetime
 from bson.objectid import ObjectId
+from tolo_backend.services.location import save_driver_location
+from tolo_backend.extensions import redis_client
+from tolo_backend.services.location import save_driver_location
 
 internal_bp = Blueprint("internal", __name__)
 
@@ -65,21 +68,14 @@ def internal_wallet_update():
 @internal_bp.post("/api/internal/driver-location")
 @require_internal_key
 def internal_driver_location():
-    # Placeholder for the HTTP fallback that calls Node -> Python
-    # Since this is Python, this endpoint might be called by Node? 
-    # Actually, app.py had a route for this too.
-    from tolo_backend.services.location import save_driver_location
-    data = request.json
+    data = request.json or {}
     driver_id = data.get("driver_id")
     lat = data.get("latitude")
     lng = data.get("longitude")
-    
-    if driver_id and lat is not None and lng is not None:
-        save_driver_location(driver_id, lat, lng)
-        socketio.emit('driver_location_update', {
-            'driver_id': str(driver_id),
-            'latitude': lat,
-            'longitude': lng
-        }, room='admin_room')
-        return jsonify({"success": True})
-    return jsonify({"success": False, "message": "Invalid data"}), 400
+
+    if not driver_id or lat is None or lng is None:
+        return jsonify({"success": False, "message": "Invalid data"}), 400
+
+    success = save_driver_location(redis_client, driver_id, lat, lng)
+
+    return jsonify({"success": success})

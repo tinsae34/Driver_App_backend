@@ -4,10 +4,8 @@ from flask import current_app
 
 
 def create_driver_token(driver_id: str, driver_type: str) -> str:
-    """
-    Creates a signed JWT for a driver.
-    Expires in 30 days — driver stays logged in across app restarts.
-    """
+    #Creates a signed JWT for a driver
+    #Expires in 30 days
     return jwt.encode(
         {
             "sub": str(driver_id),
@@ -21,10 +19,8 @@ def create_driver_token(driver_id: str, driver_type: str) -> str:
 
 
 def verify_driver_token(token: str) -> dict:
-    """
-    Verifies and decodes a JWT.
-    Raises jwt.ExpiredSignatureError or jwt.InvalidTokenError on failure.
-    """
+    #Verifies and decodes a JWT.
+    #Raises jwt.ExpiredSignatureError or jwt.InvalidTokenError on failure.
     return jwt.decode(
         token,
         current_app.config["JWT_SECRET"],

@@ -3,7 +3,7 @@ import os
 workers = 1
 
 worker_class = "gevent"
-worker_connections = int(os.environ.get("WORKER_CONNECTIONS", 2000))
+worker_connections = int(os.environ.get("WORKER_CONNECTIONS", 4000))
 
 port_env = os.environ.get('PORT', '8080')
 if port_env == '$PORT' or not port_env.isdigit():

@@ -15,38 +15,7 @@ from tolo_backend.utils.time import get_forced_local_time
 driver_bp = Blueprint("driver", __name__, url_prefix="/api/driver")
 
 
-# ----------------------- LOGIN (no auth — public) -----------------------
-@driver_bp.post("/login")
-def driver_login():
-    data = request.get_json(silent=True) or {}
-    driver_id = data.get("driver_id")
-    fcm_token = data.get("fcm_token")
-
-    if not driver_id:
-        return jsonify({"success": False, "message": "Driver ID required"}), 400
-
-    driver = drivers_collection.find_one({"id": driver_id})
-    if not driver:
-        return jsonify({"success": False, "message": "Invalid driver ID"}), 404
-
-    if fcm_token:
-        save_driver_fcm_token({"id": driver_id}, fcm_token)
-
-    return jsonify({
-        "success": True,
-        "token": create_driver_token(str(driver["_id"]), driver.get("driver_type", "official")),
-        "driver": {
-            "login_id": driver["id"],
-            "mongodb_id": str(driver["_id"]),
-            "name": driver["name"],
-            "phone": driver["phone"],
-            "vehicle_plate": driver["vehicle_plate"],
-            "fcm_token": driver.get("fcm_token"),
-        }
-    })
-
-
-# ----------------------- SEND OTP (no auth — public) -----------------------
+# SEND OTP 
 @driver_bp.post("/send_otp")
 @limiter.limit("3 per hour")
 def send_otp_route():
@@ -75,7 +44,7 @@ def send_otp_route():
     })
 
 
-# ----------------------- VERIFY OTP (no auth — returns token) -----------------------
+# VERIFY OTP 
 @driver_bp.post("/verify_otp")
 @cross_origin()
 def verify_otp_route():
@@ -113,7 +82,7 @@ def verify_otp_route():
         print(f"✅ Login success: {driver.get('name')}")
         return jsonify({
             "success": True,
-            # ✅ JWT token returned — driver stores this and sends with every request
+            # JWT token returned
             "token": create_driver_token(str(driver["_id"]), driver.get("driver_type", "official")),
             "driver": {
                 "mongodb_id": str(driver["_id"]),
@@ -130,7 +99,7 @@ def verify_otp_route():
         return jsonify({"success": False, "message": "Internal Server Error"}), 500
 
 
-# ----------------------- PROTECTED ROUTES (require JWT) -----------------------
+
 
 @driver_bp.get("/<driver_mongo_id>/stats")
 @require_driver_auth

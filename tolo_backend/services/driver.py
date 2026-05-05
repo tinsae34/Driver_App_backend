@@ -75,11 +75,6 @@ def update_status(driver_mongo_id, is_online):
         fire_and_forget(url_avail, {"driver_id": driver_mongo_id, "is_available": False})
 
 def monitor_heartbeats(redis_client, socketio):
-    """
-    Scans Redis for drivers who haven't sent a heartbeat in over 3 minutes.
-    If stale, marks them as offline and notifies the dashboard.
-    """
-    
     while True:
         try:
             if not redis_client:
@@ -90,15 +85,15 @@ def monitor_heartbeats(redis_client, socketio):
             now = time.time()
             
             for driver_id, last_seen in heartbeats.items():
-                if now - float(last_seen) > 75: # 75 seconds (2.5 missed heartbeats)
+                if now - float(last_seen) > 75: # 75sec
                     print(f"⚠️ Driver {driver_id} heartbeat stale. Marking offline.")
                     
-                    # 1. Cleanup local/Redis state
+                    #Cleanup local/Redis state
                     redis_client.hdel("driver_heartbeats", driver_id)
                     mark_driver_offline(redis_client, driver_id)
                     
-                    # 2. Sync to DB & Dashboard
-                    # Note: We need the app context for fire_and_forget
+                    #Sync to DB & Dashboard
+                    #Note: We need the app context for fire_and_forget
                     with socketio.app.app_context():
                         update_status(driver_id, False)
                         
