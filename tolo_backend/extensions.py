@@ -63,7 +63,8 @@ def _init_firebase(app):
             print("✅ Firebase initialized from env var")
         except Exception as e:
             print(f"⚠️ Failed to parse FIREBASE_KEY: {e} — falling back to firebase-key1.json")
-            cred = credentials.Certificate("firebase-key1.json")
+            if not firebase_key:
+                raise RuntimeError("FIREBASE_KEY must be set in production")
     else:
         print("⚠️ FIREBASE_KEY not set — falling back to firebase-key1.json")
         cred = credentials.Certificate("firebase-key1.json")
@@ -144,12 +145,17 @@ def _init_redis(app):
             redis_url,
             decode_responses=True,
             socket_connect_timeout=5,
+            health_check_interval=30,
             socket_timeout=5,
             retry_on_timeout=True,
         )
         r.ping()
+
+        # 🔥 ENABLE TTL EVENTS (CRITICAL)
+        r.config_set("notify-keyspace-events", "Ex")
+
         redis_client = r
-        print("✅ Redis connected")
+        print("✅ Redis connected (keyspace events enabled)")
     except Exception as e:
         print(f"⚠️ Redis connection failed: {e} — running in fallback mode")
         redis_client = None

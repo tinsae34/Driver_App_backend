@@ -14,7 +14,10 @@ workers = 1
 worker_class = "gevent"
 worker_connections = int(os.environ.get("WORKER_CONNECTIONS", 2000))
 
-bind = f"0.0.0.0:{os.environ.get('PORT', '8080')}"
+port_env = os.environ.get('PORT', '8080')
+if port_env == '$PORT' or not port_env.isdigit():
+    port_env = '8080'
+bind = f"0.0.0.0:{port_env}"
 
 timeout = 120
 keepalive = 5
