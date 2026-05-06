@@ -13,3 +13,4 @@ class Config:
     FIREBASE_KEY = os.getenv("FIREBASE_KEY")
     INTERNAL_SECRET_KEY = os.getenv("INTERNAL_SECRET_KEY")
     PORT = int(os.getenv("PORT", 8080))
+    JWT_SECRET = os.getenv("JWT_SECRET")

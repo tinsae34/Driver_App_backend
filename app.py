@@ -15,7 +15,7 @@ import redis
 import firebase_admin
 from firebase_admin import credentials, messaging
 import gevent
-
+from functools import wraps
 # ----------------------- CONFIG -----------------------
 load_dotenv()
 
@@ -78,7 +78,7 @@ if REDIS_URL and redis_client:
 
 socketio = SocketIO(app, **socketio_kwargs)
 
-client = MongoClient(MONGO_URI)
+client = MongoClient(MONGO_URI, maxPoolSize=50, serverSelectionTimeoutMS=5000)
 
 db_orders = client["tolo_delivery"]
 ordersCol = db_orders["deliveries"]
@@ -86,6 +86,16 @@ ordersCol = db_orders["deliveries"]
 db_drivers = client["drivers"]
 drivers_collection = db_drivers["drivers"]
 otps_collection = db_drivers["otps"]
+
+INTERNAL_KEY = os.getenv("INTERNAL_SECRET_KEY")
+
+def require_internal_key(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if request.headers.get("x-internal-key") != INTERNAL_KEY:
+            return jsonify({"success": False, "message": "Unauthorized"}), 401
+        return f(*args, **kwargs)
+    return decorated
 
 # Global store for live driver locations (fallback)
 driver_locations = {}
@@ -293,6 +303,7 @@ def get_driver_wallet(driver_mongo_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 @app.post("/api/internal/wallet_update")
+@require_internal_key
 def internal_wallet_update():
     """
     Sync wallet update from Node.js dashboard.
@@ -364,6 +375,7 @@ def driver_deliveries(driver_mongo_id):
     return jsonify({"success": True, "deliveries": deliveries})
 
 # ----------------------- SEND OTP -----------------------
+
 @app.post("/api/driver/send_otp")
 def send_otp():
     data = request.json
@@ -529,6 +541,7 @@ def update_driver_status(driver_id):
 
 # INTERNAL NOTIFY 
 @app.post("/api/internal/notify_driver")
+@require_internal_key
 def internal_notify_driver():
     data = request.json
     driver_id = str(data.get("driver_id", "")).strip()
@@ -577,8 +590,64 @@ def internal_notify_driver():
 
     return jsonify({"success": True})
 
+@app.post("/api/internal/notify_all_drivers")
+@require_internal_key
+def internal_notify_all_drivers():
+    data = request.json
+    delivery_id = str(data.get("delivery_id", "")).strip()
+    
+    print(f"📡 Python broadcasting Order: {delivery_id} to all drivers")
+
+    try:
+        delivery = ordersCol.find_one({"_id": ObjectId(delivery_id)}) or ordersCol.find_one({"_id": delivery_id})
+    except:
+        delivery = ordersCol.find_one({"_id": delivery_id})
+
+    if not delivery:
+        return jsonify({"success": False, "message": "Order not found"}), 404
+
+    def serialize_mongo(obj):
+        if isinstance(obj, list): 
+            return [serialize_mongo(item) for item in obj]
+        if isinstance(obj, dict): 
+            return {k: serialize_mongo(v) for k, v in obj.items()}
+        if isinstance(obj, datetime): 
+            return obj.isoformat()
+        if isinstance(obj, ObjectId): 
+            return str(obj)
+        return obj
+
+    cleaned_delivery = serialize_mongo(delivery)
+
+    # 1. Socket Broadcast to all (Global)
+    socketio.emit("new_delivery", cleaned_delivery)
+
+    # 2. Notify only online & working drivers via FCM
+    online_drivers = list(drivers_collection.find({
+        "is_online": True,
+        "is_working_today": True,
+        "fcm_token": {"$exists": True, "$ne": None}
+    }))
+
+    def broadcast_fcm(drivers, d_obj):
+        for driver in drivers:
+            try:
+                send_fcm_push_safe(
+                    driver["fcm_token"], 
+                    "New Public Order! 📦", 
+                    f"Pickup: {d_obj.get('pickup', '')}", 
+                    {"orderId": str(delivery_id), "type": "NEW_ORDER"}
+                )
+            except Exception as e:
+                print(f"❌ FCM failed for driver {driver.get('_id')}: {e}")
+
+    gevent.spawn(broadcast_fcm, online_drivers, delivery)
+
+    return jsonify({"success": True, "notified_count": len(online_drivers)})
+
 # ----------------------- INTERNAL SYNC -----------------------
 @app.post("/api/internal/sync_order")
+@require_internal_key
 def internal_sync_order():
     """
     Called by Node.js backend when an order is updated (e.g. reassigned).

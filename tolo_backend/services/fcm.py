@@ -35,7 +35,8 @@ def send_fcm_push_safe(fcm_token, title, body, data=None):
         return False
 
 def save_driver_fcm_token(driver_filter, fcm_token):
-    if not fcm_token: return
+    if not fcm_token: 
+        return
     try:
         drivers_collection.update_one(driver_filter, {"$set": {"fcm_token": fcm_token}})
         send_fcm_push_safe(fcm_token, "✅ Login Successful", "Welcome back to Tolo Delivery!")

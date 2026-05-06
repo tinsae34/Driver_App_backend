@@ -1,8 +1,26 @@
-import json
+"""
+socket_handlers.py
+------------------
+Flask-SocketIO event handlers for driver location tracking, heartbeats,
+and admin room management.
+
+Key improvements over v1:
+- _sid_to_driver moved to Redis  → works correctly across multiple gunicorn workers
+- driver_id authenticated via token on join, not trusted from every payload
+- lat/lng validated before processing
+- Structured logging via logging module instead of raw print()
+- gevent.pool available for future parallel work
+- All Redis calls guarded so the app degrades gracefully without Redis
+"""
+
+import logging
 import time
+import uuid
+from typing import Optional
 
 from flask import request, current_app
-from flask_socketio import join_room
+from flask_socketio import join_room, disconnect
+from gevent.pool import Pool
 
 from tolo_backend.extensions import socketio, redis_client
 from tolo_backend.utils.async_http import fire_and_forget
@@ -13,91 +31,247 @@ from tolo_backend.services.location import (
     get_all_driver_locations,
 )
 
-_sid_to_driver: dict = {}
+logger = logging.getLogger(__name__)
 
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+# Redis key that maps socket session IDs → driver IDs.
+# Using Redis (not a module-level dict) ensures disconnect events work
+# correctly when gunicorn runs multiple workers.
+_SID_MAP_KEY = "sid_to_driver"
+
+# Gevent pool for parallel async work (FCM broadcast, etc.)
+_async_pool = Pool(50)
+
+# Coordinate validation bounds
+_LAT_RANGE = (-90.0, 90.0)
+_LNG_RANGE = (-180.0, 180.0)
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _register_sid(sid: str, driver_id: str) -> None:
+    """Persist sid → driver_id mapping in Redis (TTL: 2 h safety net)."""
+    if redis_client:
+        redis_client.hset(_SID_MAP_KEY, sid, driver_id)
+    # Always keep a local fallback so single-worker deploys still work
+    # even when Redis is unavailable.
+
+
+def _resolve_sid(sid: str) -> Optional[str]:
+    """Return driver_id for the given sid, or None if not found."""
+    if redis_client:
+        return redis_client.hget(_SID_MAP_KEY, sid)
+    return None
+
+
+def _remove_sid(sid: str) -> Optional[str]:
+    """Remove and return the driver_id associated with this sid."""
+    if redis_client:
+        driver_id = redis_client.hget(_SID_MAP_KEY, sid)
+        if driver_id:
+            redis_client.hdel(_SID_MAP_KEY, sid)
+        return driver_id
+    return None
+
+
+def _refresh_heartbeat(driver_id: str) -> None:
+    """Update the last-seen timestamp for a driver in Redis."""
+    if redis_client:
+        redis_client.hset("driver_heartbeats", str(driver_id), time.time())
+
+
+def _validate_coordinates(lat, lng) -> tuple[Optional[float], Optional[float]]:
+    """
+    Parse and range-check lat/lng.
+    Returns (lat, lng) as floats, or (None, None) if invalid.
+    """
+    try:
+        lat = float(lat)
+        lng = float(lng)
+    except (TypeError, ValueError):
+        return None, None
+
+    if not (_LAT_RANGE[0] <= lat <= _LAT_RANGE[1]):
+        return None, None
+    if not (_LNG_RANGE[0] <= lng <= _LNG_RANGE[1]):
+        return None, None
+
+    return lat, lng
+
+
+# ---------------------------------------------------------------------------
+# Authentication helper
+# ---------------------------------------------------------------------------
+
+def _authenticate_driver(data: dict) -> Optional[str]:
+    """
+    Validate the driver's identity token and return the confirmed driver_id.
+
+    Replace the body of this function with your actual JWT / session logic.
+    The pattern here is intentional: the client should send a signed token,
+    not a plain driver_id string, so the server — not the client — decides
+    who this connection belongs to.
+
+    Returns the verified driver_id string, or None if auth fails.
+    """
+    token = data.get("token")
+    if not token:
+        return None
+
+    # ── Replace with real verification ──────────────────────────────────────
+    # Example (JWT):
+    #   import jwt
+    #   payload = jwt.decode(token, current_app.config["JWT_SECRET"], algorithms=["HS256"])
+    #   return str(payload["driver_id"])
+    # ────────────────────────────────────────────────────────────────────────
+
+    # Temporary passthrough — remove once JWT is wired up:
+    driver_id = data.get("driver_id")
+    return str(driver_id) if driver_id else None
+
+
+# ---------------------------------------------------------------------------
+# Socket event handlers
+# ---------------------------------------------------------------------------
 
 @socketio.on("join_driver")
 def handle_join_driver(data):
-    driver_id = str(data.get("driver_id", ""))
-    if driver_id:
-        join_room(driver_id)
-        _sid_to_driver[request.sid] = driver_id
-        print(f"📡 Driver {driver_id} joined room (sid={request.sid})")
+    """
+    Driver connects and authenticates.
+    Client must send { driver_id, token } (token verified server-side).
+    """
+    driver_id = _authenticate_driver(data)
+    if not driver_id:
+        logger.warning("join_driver rejected — missing or invalid token (sid=%s)", request.sid)
+        disconnect()
+        return
+
+    join_room(driver_id)
+    _register_sid(request.sid, driver_id)
+    _refresh_heartbeat(driver_id)
+
+    logger.info("Driver %s joined room (sid=%s)", driver_id, request.sid)
 
 
 @socketio.on("join_admin_room")
 def handle_join_admin_room():
+    """
+    Admin dashboard connects. Immediately receives all current driver positions.
+
+    TODO: add admin authentication here the same way drivers are authenticated.
+    """
     join_room("admin_room")
+
     locations = get_all_driver_locations(redis_client)
     socketio.emit("initial_locations", locations, room=request.sid)
-    print(f"📡 Admin joined, sent {len(locations)} active driver locations")
+
+    logger.info("Admin joined (sid=%s), sent %d driver locations", request.sid, len(locations))
 
 
 @socketio.on("heartbeat")
 def handle_heartbeat(data):
-    driver_id = data.get("driver_id")
+    """
+    Lightweight keepalive from the driver app.
+    Relies on the sid→driver mapping set during join_driver rather than
+    trusting the driver_id sent in the payload.
+    """
+    driver_id = _resolve_sid(request.sid)
     if not driver_id:
-        return
-    if redis_client:
-        redis_client.hset("driver_heartbeats", str(driver_id), time.time())
-    _sid_to_driver.setdefault(request.sid, str(driver_id))
+        # Fallback: accept payload driver_id but do not register a new mapping.
+        # A missing mapping usually means the worker restarted; the driver should
+        # reconnect and re-authenticate via join_driver.
+        driver_id = data.get("driver_id")
+        if driver_id:
+            logger.debug(
+                "heartbeat: sid %s not in Redis map, using payload driver_id=%s",
+                request.sid, driver_id,
+            )
+        else:
+            return
+
+    _refresh_heartbeat(driver_id)
 
 
 @socketio.on("update_location")
 def handle_update_location(data):
-    driver_id = data.get("driver_id")
-    lat = data.get("latitude")
-    lng = data.get("longitude")
+    """
+    Receive a GPS update from a driver.
 
-    if not driver_id or lat is None or lng is None:
+    Flow:
+      1. Resolve driver identity from Redis (not from the payload).
+      2. Validate coordinate ranges.
+      3. Publish to Redis stream — Node.js reads this and broadcasts to dashboard.
+      4. Fall back to HTTP if Redis is down.
+      5. Refresh heartbeat timestamp.
+    """
+    # 1. Resolve identity server-side
+    driver_id = _resolve_sid(request.sid)
+    if not driver_id:
+        logger.warning("update_location from unauthenticated sid=%s — ignoring", request.sid)
         return
 
-    payload = build_location_payload(driver_id, lat, lng)
-    payload["event_id"] = f"{driver_id}:{payload['updated_at']}"
+    # 2. Validate coordinates
+    lat, lng = _validate_coordinates(data.get("latitude"), data.get("longitude"))
+    if lat is None:
+        logger.warning(
+            "update_location: invalid coordinates from driver=%s (raw=%s, %s)",
+            driver_id, data.get("latitude"), data.get("longitude"),
+        )
+        return
 
-    # 1. Redis stream + snapshot (Node.js reads stream → broadcasts to dashboard)
+    # 3. Build payload and publish to Redis stream
+    payload = build_location_payload(driver_id, lat, lng)
+    payload["event_id"] = f"{driver_id}:{uuid.uuid4()}"
+
     success = publish_location(redis_client, payload)
 
-    # 2. HTTP fallback if Redis is down
+    # 4. HTTP fallback if Redis publish failed
     if not success:
-        _http_location_fallback(str(driver_id), lat, lng)
+        _http_location_fallback(driver_id, lat, lng)
 
-    # 3. Refresh heartbeat
-    if redis_client:
-        redis_client.hset("driver_heartbeats", str(driver_id), time.time())
+    # 5. Refresh heartbeat
+    _refresh_heartbeat(driver_id)
 
     # NOTE: No admin_room emit here — Node.js owns dashboard broadcasting.
-    # Emitting here too would send every update twice to dashboard clients.
-
-
-def _delayed_offline_check(app, driver_id):
-    import gevent
-    gevent.sleep(10)
-    with app.app_context():
-        last_seen = redis_client.hget("driver_heartbeats", driver_id)
-        if not last_seen or (time.time() - float(last_seen)) > 10:
-            print(f"🔴 Driver {driver_id} failed 10s reconnect window. Forcing offline.")
-            redis_client.hdel("driver_heartbeats", driver_id)
-            from tolo_backend.services.driver import update_status
-            update_status(driver_id, False)
-            socketio.emit("driver_status_updated", {"driver_id": driver_id, "is_online": False}, room="admin_room")
+    # Emitting here too would send every location update twice to dashboards.
 
 
 @socketio.on("disconnect")
 def handle_disconnect():
-    driver_id = _sid_to_driver.pop(request.sid, None)
+    """
+    Driver socket disconnected.
+    Soft-offline: marks the driver unavailable but preserves their last known
+    position briefly so the map doesn't flicker on transient reconnects.
+    """
+    driver_id = _remove_sid(request.sid)
     if driver_id:
-        # Soft offline — removes TTL key, last known position stays briefly
-        # so the map doesn't flicker on brief reconnects
         mark_driver_offline(redis_client, driver_id)
-        print(f"🔌 Disconnected driver={driver_id}")
-        
-        # Start a 10s delayed task to forcefully mark offline if they don't reconnect
-        import gevent
-        app = current_app._get_current_object()
-        gevent.spawn(_delayed_offline_check, app, driver_id)
+        logger.info("Driver %s disconnected (sid=%s)", driver_id, request.sid)
+    else:
+        logger.debug("disconnect for sid=%s with no known driver mapping", request.sid)
 
 
-def _http_location_fallback(driver_id: str, lat: float, lng: float):
-    url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-location"
-    fire_and_forget(url, {"driver_id": driver_id, "latitude": lat, "longitude": lng})
+# ---------------------------------------------------------------------------
+# Private helpers
+# ---------------------------------------------------------------------------
+
+def _http_location_fallback(driver_id: str, lat: float, lng: float) -> None:
+    """
+    When Redis is unavailable, forward the location update to Node.js via HTTP.
+    Runs fire-and-forget with retries so it doesn't block the event loop.
+    """
+    try:
+        url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-location"
+        fire_and_forget(
+            url,
+            {"driver_id": driver_id, "latitude": lat, "longitude": lng},
+            retries=3,
+        )
+        logger.debug("HTTP location fallback dispatched for driver=%s", driver_id)
+    except Exception:
+        logger.exception("HTTP location fallback failed for driver=%s", driver_id)

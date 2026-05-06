@@ -6,7 +6,6 @@ from datetime import datetime
 from bson.objectid import ObjectId
 from tolo_backend.services.location import save_driver_location
 from tolo_backend.extensions import redis_client
-from tolo_backend.services.location import save_driver_location
 
 internal_bp = Blueprint("internal", __name__)
 

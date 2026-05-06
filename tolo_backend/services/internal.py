@@ -15,10 +15,10 @@ def notify_driver_logic(driver_id, delivery_id):
 
     cleaned_delivery = serialize_mongo(delivery)
 
-    # 1. Socket Emit
+    #Socket Emit
     socketio.emit("new_delivery", cleaned_delivery, room=str(driver_id))
 
-    # 2. Async FCM
+    #Async FCM
     def send_fcm_background():
         try:
             driver = drivers_collection.find_one({"_id": ObjectId(driver_id)}) or drivers_collection.find_one({"_id": driver_id})
@@ -46,10 +46,10 @@ def notify_all_drivers_logic(delivery_id):
 
     cleaned_delivery = serialize_mongo(delivery)
 
-    # 1. Socket Broadcast
+    #Socket Broadcast
     socketio.emit("new_delivery", cleaned_delivery)
 
-    # 2. Notify online drivers via FCM
+    #Notify online drivers via FCM
     online_drivers = list(drivers_collection.find({
         "is_online": True,
         "is_working_today": True,
