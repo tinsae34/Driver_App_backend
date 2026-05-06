@@ -16,6 +16,7 @@ import firebase_admin
 from firebase_admin import credentials, messaging
 import gevent
 from functools import wraps
+from tolo_backend.utils.async_http import fire_and_forget
 # ----------------------- CONFIG -----------------------
 load_dotenv()
 
@@ -275,13 +276,10 @@ def set_driver_availability(driver_mongo_id):
         )
         
         # 2. Forward to Node.js Dashboard (Real-time Sync)
-        try:
-            requests.post(f"{NODE_BACKEND_URL}/api/internal/sync-availability", json={
-                "driver_id": driver_mongo_id,
-                "is_available": is_available
-            }, timeout=3)
-        except Exception as e:
-            print(f"⚠️ Failed to notify Dashboard (Availability): {e}")
+        fire_and_forget(f"{NODE_BACKEND_URL}/api/internal/sync-availability", {
+            "driver_id": driver_mongo_id,
+            "is_available": is_available
+        })
             
         return jsonify({"success": True})
     except Exception as e:
@@ -526,13 +524,10 @@ def update_driver_status(driver_id):
             {"$set": {"is_online": is_online}}
         )
 
-        try:
-            requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-status-sync", json={
-                "driver_id": driver_id,
-                "is_online": is_online
-            }, timeout=3)
-        except Exception as e:
-            print(f"⚠️ Failed to notify Dashboard Backend: {e}")
+        fire_and_forget(f"{NODE_BACKEND_URL}/api/internal/driver-status-sync", {
+            "driver_id": driver_id,
+            "is_online": is_online
+        })
 
         return jsonify({"success": True, "is_online": is_online})
     except Exception as e:
@@ -691,10 +686,7 @@ def accept_order(order_id):
                 "accepted_at": forced_now.isoformat()
             }
             socketio.emit('order_status_updated', sync_data)
-            try:
-                requests.post(f"{NODE_BACKEND_URL}/api/status-sync", json=sync_data, timeout=2)
-            except Exception as e:
-                print(f"Sync to Node failed: {e}")
+            fire_and_forget(f"{NODE_BACKEND_URL}/api/status-sync", sync_data)
 
             return jsonify({"success": True})
 
@@ -715,10 +707,7 @@ def pickup_order(order_id):
         sync_data = {"order_id": str(order_id), "status": "picked_up"}
 
         socketio.emit('order_status_updated', sync_data)
-        try:
-            requests.post(f"{NODE_BACKEND_URL}/api/status-sync", json=sync_data, timeout=2)
-        except Exception as e:
-            print(f"Sync to Node failed: {e}")
+        fire_and_forget(f"{NODE_BACKEND_URL}/api/status-sync", sync_data)
 
         return jsonify({"success": True})
     except Exception as e:
@@ -738,10 +727,7 @@ def complete_order(order_id):
         sync_data = {"order_id": str(order_id), "status": "delivered", "completed_at": forced_now.isoformat()}
 
         socketio.emit('order_status_updated', sync_data)
-        try:
-            requests.post(f"{NODE_BACKEND_URL}/api/status-sync", json=sync_data, timeout=2)
-        except Exception as e:
-            print(f"Sync to Node failed: {e}")
+        fire_and_forget(f"{NODE_BACKEND_URL}/api/status-sync", sync_data)
 
         # Deduct 15% commission from driver wallet (outsource & walkman only)
         try:
@@ -752,10 +738,9 @@ def complete_order(order_id):
                 driver_type = (driver_doc.get("driver_type", "official") if driver_doc else "official").lower()
                 if driver_type in ("outsource", "walkman"):
                     deduction = round(price * 0.15, 2)
-                    requests.post(
+                    fire_and_forget(
                         f"{NODE_BACKEND_URL}/api/drivers/wallet/update",
-                        json={"driver_id": str(driver_id), "amount": -deduction},
-                        timeout=3
+                        {"driver_id": str(driver_id), "amount": -deduction}
                     )
                     print(f"💸 Deducted {deduction} ETB (15% of {price}) from driver {driver_id} [{driver_type}]")
                 else:
@@ -788,10 +773,7 @@ def reject_order(order_id):
         sync_data = {"order_id": str(order_id), "status": "rejected", "rejected_at": forced_now.isoformat()}
 
         socketio.emit('order_status_updated', sync_data)
-        try:
-            requests.post(f"{NODE_BACKEND_URL}/api/status-sync", json=sync_data, timeout=2)
-        except Exception as e:
-            print(f"Sync to Node failed: {e}")
+        fire_and_forget(f"{NODE_BACKEND_URL}/api/status-sync", sync_data)
 
         return jsonify({"success": True})
     except Exception as e:
@@ -867,20 +849,14 @@ def handle_update_location(data):
             except Exception as e:
                 print(f"⚠️ Redis publish failed, falling back to HTTP: {e}")
                 # Fallback to HTTP if Redis fails
-                try:
-                    requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-location", json={
-                        "driver_id": str(driver_id), "latitude": lat, "longitude": lng
-                    }, timeout=2)
-                except Exception:
-                    pass
+                fire_and_forget(f"{NODE_BACKEND_URL}/api/internal/driver-location", {
+                    "driver_id": str(driver_id), "latitude": lat, "longitude": lng
+                })
         else:
             # No Redis — use HTTP fallback
-            try:
-                requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-location", json={
-                    "driver_id": str(driver_id), "latitude": lat, "longitude": lng
-                }, timeout=2)
-            except Exception as e:
-                print(f"⚠️ HTTP fallback failed: {e}")
+            fire_and_forget(f"{NODE_BACKEND_URL}/api/internal/driver-location", {
+                "driver_id": str(driver_id), "latitude": lat, "longitude": lng
+            })
 
 @socketio.on('disconnect')
 def handle_disconnect():
