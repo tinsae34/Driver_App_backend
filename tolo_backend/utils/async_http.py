@@ -22,8 +22,10 @@ def fire_and_forget(url, payload, headers=None):
         try:
             resp = requests.post(url, json=payload, 
                                  headers=headers, timeout=5)
-            if not resp.ok:
-                print(f"⚠️ fire_and_forget [{url}] → {resp.status_code}")
+            if resp.ok:
+                print(f"✅ fire_and_forget [{url}] → {resp.status_code}")
+            else:
+                print(f"⚠️ fire_and_forget [{url}] → {resp.status_code}: {resp.text[:200]}")
         except Exception as e:
             print(f"⚠️ fire_and_forget [{url}] failed: {e}")
     gevent.spawn(_post)
