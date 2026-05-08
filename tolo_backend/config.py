@@ -11,6 +11,6 @@ class Config:
     NODE_BACKEND_URL = os.getenv("DASHBOARD_BACKEND_URL", "https://backend-production-4394.up.railway.app").rstrip("/")
     REDIS_URL = os.getenv("REDIS_URL")
     FIREBASE_KEY = os.getenv("FIREBASE_KEY")
-    INTERNAL_SECRET_KEY = os.getenv("INTERNAL_SECRET_KEY") or os.getenv("INTERNAL_KEY")
+    INTERNAL_SECRET_KEY = os.getenv("INTERNAL_SECRET_KEY")
     PORT = int(os.getenv("PORT", 8080))
     JWT_SECRET = os.getenv("JWT_SECRET")
