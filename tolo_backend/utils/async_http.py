@@ -1,11 +1,24 @@
 import requests
 import gevent
 
+from flask import current_app
+
 def fire_and_forget(url, payload, headers=None):
+    if headers is None:
+        headers = {}
+        
+    # Automatically inject internal key if available
+    try:
+        internal_key = current_app.config.get("INTERNAL_SECRET_KEY")
+        if internal_key and "x-internal-key" not in {k.lower() for k in headers.keys()}:
+            headers["x-internal-key"] = internal_key
+    except Exception:
+        pass # Not in request context
+
     def _post():
         try:
             resp = requests.post(url, json=payload, 
-                                 headers=headers or {}, timeout=5)
+                                 headers=headers, timeout=5)
             if not resp.ok:
                 print(f"⚠️ fire_and_forget [{url}] → {resp.status_code}")
         except Exception as e:

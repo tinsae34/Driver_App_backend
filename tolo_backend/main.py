@@ -33,6 +33,12 @@ def create_app():
     
     # Register Blueprints
     register_routes(app)
+
+    # Global Error Handler
+    @app.errorhandler(Exception)
+    def handle_exception(e):
+        app.logger.error(f"Unhandled Exception: {e}")
+        return {"success": False, "message": "Internal Server Error", "error": str(e)}, 500
     
     # Start Background Monitor for Stale Drivers
     from tolo_backend.services.driver import monitor_heartbeats
