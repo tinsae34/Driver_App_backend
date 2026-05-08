@@ -10,8 +10,11 @@ def fire_and_forget(url, payload, headers=None):
     # Automatically inject internal key if available
     try:
         internal_key = current_app.config.get("INTERNAL_SECRET_KEY")
-        if internal_key and "x-internal-key" not in {k.lower() for k in headers.keys()}:
-            headers["x-internal-key"] = internal_key
+        if internal_key:
+            if "x-internal-key" not in {k.lower() for k in headers.keys()}:
+                headers["x-internal-key"] = internal_key
+        else:
+            print(f"⚠️ fire_and_forget [{url}]: INTERNAL_SECRET_KEY not set — request will be rejected by Node.js (403)")
     except Exception:
         pass # Not in request context
 
