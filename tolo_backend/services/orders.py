@@ -45,7 +45,7 @@ def accept_order_logic(order_id, driver_id):
             "status": "accepted",
             "accepted_at": forced_now.isoformat()
         }
-        url = f"{current_app.config['NODE_BACKEND_URL']}/api/status-sync"
+        url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/status-sync"
         fire_and_forget(url, sync_data)
         return True
     return False
@@ -61,7 +61,7 @@ def pickup_order_logic(order_id):
     )
     
     sync_data = {"order_id": str(order_id), "status": "picked_up"}
-    url = f"{current_app.config['NODE_BACKEND_URL']}/api/status-sync"
+    url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/status-sync"
     fire_and_forget(url, sync_data)
     return True
 
@@ -77,7 +77,7 @@ def complete_order_logic(order_id):
     )
     
     sync_data = {"order_id": str(order_id), "status": "delivered", "completed_at": forced_now.isoformat()}
-    url = f"{current_app.config['NODE_BACKEND_URL']}/api/status-sync"
+    url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/status-sync"
     fire_and_forget(url, sync_data)
     
     # Deduct commission
@@ -100,6 +100,6 @@ def reject_order_logic(order_id):
     )
     
     sync_data = {"order_id": str(order_id), "status": "rejected", "rejected_at": forced_now.isoformat()}
-    url = f"{current_app.config['NODE_BACKEND_URL']}/api/status-sync"
+    url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/status-sync"
     fire_and_forget(url, sync_data)
     return True

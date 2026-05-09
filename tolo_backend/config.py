@@ -11,6 +11,6 @@ class Config:
     NODE_BACKEND_URL = "https://dashboardbackend-production-9969.up.railway.app"
     REDIS_URL = os.getenv("REDIS_URL")
     FIREBASE_KEY = os.getenv("FIREBASE_KEY")
-    INTERNAL_SECRET_KEY = os.getenv("INTERNAL_SECRET_KEY")
+    INTERNAL_SECRET_KEY = "tolo_internal_secret_2024"
     PORT = int(os.getenv("PORT", 8080))
     JWT_SECRET = os.getenv("JWT_SECRET")
