@@ -11,6 +11,7 @@ from tolo_backend.sockets import events  # Activate socket handlers
 def create_app():
     app = Flask(__name__)
     app.config.from_object(Config)
+    print(f"📡 [Config] NODE_BACKEND_URL: {app.config.get('NODE_BACKEND_URL')}")
     
     # Init CORS
     CORS(app, resources={
