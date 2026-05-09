@@ -7,26 +7,11 @@ def fire_and_forget(url, payload, headers=None):
     if headers is None:
         headers = {}
         
-    # Automatically inject internal key if available
-    try:
-        # If already present, don't overwrite
-        if "x-internal-key" in {k.lower() for k in headers.keys()}:
-            pass
-        else:
-            # Fallback priority: config > env > hardcoded hex
-            key = None
-            try:
-                key = current_app.config.get("INTERNAL_SECRET_KEY") or current_app.config.get("INTERNAL_KEY")
-            except:
-                pass
-            
-            if not key:
-                import os
-                key = os.getenv("INTERNAL_SECRET_KEY") or os.getenv("INTERNAL_KEY") or "e2120ac2ed5c147e985a36ac0db68b11295786c099587a478f15b6c9ab7797cc"
-                
-            headers["x-internal-key"] = key
-    except Exception as e:
-        print(f"⚠️ Failed to inject internal key: {e}")
+    # Ensure x-internal-key is ALWAYS present
+    import os
+    if "x-internal-key" not in {k.lower() for k in headers.keys()}:
+        key = os.getenv("INTERNAL_SECRET_KEY") or os.getenv("INTERNAL_KEY") or "e2120ac2ed5c147e985a36ac0db68b11295786c099587a478f15b6c9ab7797cc"
+        headers["x-internal-key"] = key
 
     def _post():
         try:
