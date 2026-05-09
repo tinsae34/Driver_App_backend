@@ -23,7 +23,8 @@ AFRO_MESSAGE_API_KEY = os.getenv("AFRO_MESSAGE_API_KEY")
 SENDER_ID = os.getenv("AFRO_SENDER_ID")
 MONGO_URI = os.getenv("MONGO_URI")
 DB_NAME = os.getenv("MONGO_DB_NAME", "drivers")
-NODE_BACKEND_URL = os.getenv("DASHBOARD_BACKEND_URL", "https://backend-production-4394.up.railway.app").rstrip("/")
+NODE_BACKEND_URL = "https://dashboardbackend-production-9969.up.railway.app"
+INTERNAL_KEY = "tolo_internal_secret_2024"
 
 # Redis for location pub/sub
 REDIS_URL = os.getenv("REDIS_URL")
@@ -87,7 +88,7 @@ db_drivers = client["drivers"]
 drivers_collection = db_drivers["drivers"]
 otps_collection = db_drivers["otps"]
 
-INTERNAL_KEY = os.getenv("INTERNAL_SECRET_KEY")
+# INTERNAL_KEY hardcoded above
 
 def require_internal_key(f):
     @wraps(f)
@@ -279,7 +280,7 @@ def set_driver_availability(driver_mongo_id):
             requests.post(f"{NODE_BACKEND_URL}/api/internal/sync-availability", json={
                 "driver_id": driver_mongo_id,
                 "is_available": is_available
-            }, timeout=3)
+            }, headers={"x-internal-key": INTERNAL_KEY}, timeout=3)
         except Exception as e:
             print(f"⚠️ Failed to notify Dashboard (Availability): {e}")
             
@@ -530,7 +531,7 @@ def update_driver_status(driver_id):
             requests.post(f"{NODE_BACKEND_URL}/api/internal/driver-status-sync", json={
                 "driver_id": driver_id,
                 "is_online": is_online
-            }, timeout=3)
+            }, headers={"x-internal-key": INTERNAL_KEY}, timeout=3)
         except Exception as e:
             print(f"⚠️ Failed to notify Dashboard Backend: {e}")
 
@@ -692,7 +693,7 @@ def accept_order(order_id):
             }
             socketio.emit('order_status_updated', sync_data)
             try:
-                requests.post(f"{NODE_BACKEND_URL}/api/status-sync", json=sync_data, timeout=2)
+                requests.post(f"{NODE_BACKEND_URL}/api/internal/status-sync", json=sync_data, headers={"x-internal-key": INTERNAL_KEY}, timeout=2)
             except Exception as e:
                 print(f"Sync to Node failed: {e}")
 
@@ -716,7 +717,7 @@ def pickup_order(order_id):
 
         socketio.emit('order_status_updated', sync_data)
         try:
-            requests.post(f"{NODE_BACKEND_URL}/api/status-sync", json=sync_data, timeout=2)
+            requests.post(f"{NODE_BACKEND_URL}/api/internal/status-sync", json=sync_data, headers={"x-internal-key": INTERNAL_KEY}, timeout=2)
         except Exception as e:
             print(f"Sync to Node failed: {e}")
 
@@ -739,7 +740,7 @@ def complete_order(order_id):
 
         socketio.emit('order_status_updated', sync_data)
         try:
-            requests.post(f"{NODE_BACKEND_URL}/api/status-sync", json=sync_data, timeout=2)
+            requests.post(f"{NODE_BACKEND_URL}/api/internal/status-sync", json=sync_data, headers={"x-internal-key": INTERNAL_KEY}, timeout=2)
         except Exception as e:
             print(f"Sync to Node failed: {e}")
 
@@ -755,6 +756,7 @@ def complete_order(order_id):
                     requests.post(
                         f"{NODE_BACKEND_URL}/api/drivers/wallet/update",
                         json={"driver_id": str(driver_id), "amount": -deduction},
+                        headers={"x-internal-key": INTERNAL_KEY},
                         timeout=3
                     )
                     print(f"💸 Deducted {deduction} ETB (15% of {price}) from driver {driver_id} [{driver_type}]")
@@ -789,7 +791,7 @@ def reject_order(order_id):
 
         socketio.emit('order_status_updated', sync_data)
         try:
-            requests.post(f"{NODE_BACKEND_URL}/api/status-sync", json=sync_data, timeout=2)
+            requests.post(f"{NODE_BACKEND_URL}/api/internal/status-sync", json=sync_data, headers={"x-internal-key": INTERNAL_KEY}, timeout=2)
         except Exception as e:
             print(f"Sync to Node failed: {e}")
 
