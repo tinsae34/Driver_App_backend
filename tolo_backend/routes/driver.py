@@ -108,16 +108,25 @@ def driver_stats(driver_mongo_id):
         now_local = get_forced_local_time()
         today_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
 
-        total = ordersCol.count_documents({"assigned_driver_id": driver_mongo_id})
-        today = ordersCol.count_documents({
-            "assigned_driver_id": driver_mongo_id,
+        query_base = {
+            "$or": [
+                {"assigned_driver_id": driver_mongo_id},
+                {"assigned_driver_id": ObjectId(driver_mongo_id) if ObjectId.is_valid(driver_mongo_id) else None}
+            ]
+        }
+
+        total = ordersCol.count_documents(query_base)
+        
+        today_query = dict(query_base)
+        today_query.update({
             "createdAt": {"$gte": today_start},
             "status": {"$in": ["delivered", "successful"]},
         })
-        canceled = ordersCol.count_documents({
-            "assigned_driver_id": driver_mongo_id,
-            "status": "canceled",
-        })
+        today = ordersCol.count_documents(today_query)
+
+        canceled_query = dict(query_base)
+        canceled_query.update({"status": "canceled"})
+        canceled = ordersCol.count_documents(canceled_query)
 
         return jsonify({
             "success": True,
@@ -190,11 +199,22 @@ def update_driver_balance(driver_mongo_id):
 @driver_bp.get("/<driver_mongo_id>/deliveries")
 @require_driver_auth
 def driver_deliveries(driver_mongo_id):
-    deliveries = list(ordersCol.find({"assigned_driver_id": driver_mongo_id}))
-    return jsonify({
-        "success": True,
-        "deliveries": [serialize_delivery(d) for d in deliveries]
-    })
+    try:
+        # We check for both string and ObjectId formats to be safe across different assignment sources
+        query = {
+            "$or": [
+                {"assigned_driver_id": driver_mongo_id},
+                {"assigned_driver_id": ObjectId(driver_mongo_id) if ObjectId.is_valid(driver_mongo_id) else None}
+            ]
+        }
+        deliveries = list(ordersCol.find(query))
+        return jsonify({
+            "success": True,
+            "deliveries": [serialize_delivery(d) for d in deliveries]
+        })
+    except Exception as e:
+        print(f"Error fetching driver deliveries: {e}")
+        return jsonify({"success": False, "message": str(e)}), 500
 
 
 @driver_bp.post("/<driver_id>/status")
