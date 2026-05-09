@@ -9,22 +9,22 @@ def fire_and_forget(url, payload, headers=None):
         
     # Automatically inject internal key if available
     try:
-        # Fallback priority: headers > config > env > default
-        key = None
+        # If already present, don't overwrite
         if "x-internal-key" in {k.lower() for k in headers.keys()}:
-            key = next(v for k, v in headers.items() if k.lower() == "e2120ac2ed5c147e985a36ac0db68b11295786c099587a478f15b6c9ab7797cc")
-        
-        if not key:
+            pass
+        else:
+            # Fallback priority: config > env > hardcoded hex
+            key = None
             try:
                 key = current_app.config.get("INTERNAL_SECRET_KEY") or current_app.config.get("INTERNAL_KEY")
             except:
                 pass
-        
-        if not key:
-            import os
-            key = os.getenv("INTERNAL_SECRET_KEY") or os.getenv("INTERNAL_KEY") or "your-internal-key"
             
-        headers["x-internal-key"] = key
+            if not key:
+                import os
+                key = os.getenv("INTERNAL_SECRET_KEY") or os.getenv("INTERNAL_KEY") or "e2120ac2ed5c147e985a36ac0db68b11295786c099587a478f15b6c9ab7797cc"
+                
+            headers["x-internal-key"] = key
     except Exception as e:
         print(f"⚠️ Failed to inject internal key: {e}")
 
