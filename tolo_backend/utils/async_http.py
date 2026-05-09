@@ -30,6 +30,8 @@ def fire_and_forget(url, payload, headers=None):
 
     def _post():
         try:
+            print(f"📡 Sending sync to {url}...")
+            print(f"   Headers being sent: { {k: '***' if 'key' in k.lower() else v for k, v in headers.items()} }")
             resp = requests.post(url, json=payload, 
                                  headers=headers, timeout=5)
             if not resp.ok:
