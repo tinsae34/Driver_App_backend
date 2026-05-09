@@ -23,8 +23,8 @@ AFRO_MESSAGE_API_KEY = os.getenv("AFRO_MESSAGE_API_KEY")
 SENDER_ID = os.getenv("AFRO_SENDER_ID")
 MONGO_URI = os.getenv("MONGO_URI")
 DB_NAME = os.getenv("MONGO_DB_NAME", "drivers")
-NODE_BACKEND_URL = "https://dashboardbackend-production-9969.up.railway.app"
-INTERNAL_KEY = "tolo_internal_secret_2024"
+NODE_BACKEND_URL = os.getenv("DASHBOARD_BACKEND_URL", "https://dashboardbackend-production-9969.up.railway.app").rstrip("/")
+INTERNAL_KEY = os.getenv("INTERNAL_SECRET_KEY", "tolo_internal_secret_2024")
 
 # Redis for location pub/sub
 REDIS_URL = os.getenv("REDIS_URL")

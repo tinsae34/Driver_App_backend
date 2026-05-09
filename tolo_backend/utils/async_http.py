@@ -8,13 +8,11 @@ def fire_and_forget(url, payload, headers=None):
         headers = {}
         
     # Automatically inject internal key if available
-    internal_key = "tolo_internal_secret_2024" # Hardcoded for stability
     try:
-        config_key = current_app.config.get("INTERNAL_SECRET_KEY")
-        if config_key:
-            internal_key = config_key
+        internal_key = current_app.config.get("INTERNAL_SECRET_KEY")
     except:
-        pass
+        import os
+        internal_key = os.getenv("INTERNAL_SECRET_KEY", "tolo_internal_secret_2024")
 
     if internal_key and "x-internal-key" not in {k.lower() for k in headers.keys()}:
         headers["x-internal-key"] = internal_key
