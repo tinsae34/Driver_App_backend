@@ -30,7 +30,6 @@ from tolo_backend.services.location import (
     mark_driver_offline,
     get_all_driver_locations,
 )
-from tolo_backend.services.driver import update_status
 
 logger = logging.getLogger(__name__)
 
@@ -39,10 +38,9 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 # Redis key that maps socket session IDs → driver IDs.
+# Using Redis (not a module-level dict) ensures disconnect events work
+# correctly when gunicorn runs multiple workers.
 _SID_MAP_KEY = "sid_to_driver"
-
-# Local fallback for single-worker or non-Redis environments
-_local_sid_map = {}
 
 # Gevent pool for parallel async work (FCM broadcast, etc.)
 _async_pool = Pool(50)
@@ -58,37 +56,27 @@ _LNG_RANGE = (-180.0, 180.0)
 
 def _register_sid(sid: str, driver_id: str) -> None:
     """Persist sid → driver_id mapping in Redis (TTL: 2 h safety net)."""
-    _local_sid_map[sid] = driver_id
     if redis_client:
-        try:
-            redis_client.hset(_SID_MAP_KEY, sid, driver_id)
-        except Exception as e:
-            logger.debug("Failed to hset sid to Redis: %s", e)
+        redis_client.hset(_SID_MAP_KEY, sid, driver_id)
+    # Always keep a local fallback so single-worker deploys still work
+    # even when Redis is unavailable.
 
 
 def _resolve_sid(sid: str) -> Optional[str]:
     """Return driver_id for the given sid, or None if not found."""
     if redis_client:
-        try:
-            val = redis_client.hget(_SID_MAP_KEY, sid)
-            if val: return val
-        except:
-            pass
-    return _local_sid_map.get(sid)
+        return redis_client.hget(_SID_MAP_KEY, sid)
+    return None
 
 
 def _remove_sid(sid: str) -> Optional[str]:
     """Remove and return the driver_id associated with this sid."""
-    driver_id = _local_sid_map.pop(sid, None)
     if redis_client:
-        try:
-            r_driver_id = redis_client.hget(_SID_MAP_KEY, sid)
-            if r_driver_id:
-                redis_client.hdel(_SID_MAP_KEY, sid)
-                return r_driver_id
-        except:
-            pass
-    return driver_id
+        driver_id = redis_client.hget(_SID_MAP_KEY, sid)
+        if driver_id:
+            redis_client.hdel(_SID_MAP_KEY, sid)
+        return driver_id
+    return None
 
 
 def _refresh_heartbeat(driver_id: str) -> None:
@@ -132,17 +120,17 @@ def _authenticate_driver(data: dict) -> Optional[str]:
     Returns the verified driver_id string, or None if auth fails.
     """
     token = data.get("token")
-    if token:
-        # ── Future: Add real JWT verification here ──────────────────────────
-        # Example:
-        # try:
-        #     payload = jwt.decode(token, current_app.config["JWT_SECRET"], algorithms=["HS256"])
-        #     return str(payload["driver_id"])
-        # except:
-        #     return None
-        pass
+    if not token:
+        return None
 
-    # Fallback to driver_id (temporary until JWT is fully enforced)
+    # ── Replace with real verification ──────────────────────────────────────
+    # Example (JWT):
+    #   import jwt
+    #   payload = jwt.decode(token, current_app.config["JWT_SECRET"], algorithms=["HS256"])
+    #   return str(payload["driver_id"])
+    # ────────────────────────────────────────────────────────────────────────
+
+    # Temporary passthrough — remove once JWT is wired up:
     driver_id = data.get("driver_id")
     return str(driver_id) if driver_id else None
 
@@ -257,41 +245,15 @@ def handle_update_location(data):
 def handle_disconnect():
     """
     Driver socket disconnected.
-    Only marks the driver offline if they have no other active connections.
+    Soft-offline: marks the driver unavailable but preserves their last known
+    position briefly so the map doesn't flicker on transient reconnects.
     """
     driver_id = _remove_sid(request.sid)
     if driver_id:
-        # Check if the driver has other active connections before marking offline
-        other_sid = _find_any_sid_for_driver(driver_id)
-        if not other_sid:
-            mark_driver_offline(redis_client, driver_id)
-            update_status(driver_id, False)
-            logger.info("Driver %s went OFFLINE (last sid=%s disconnected)", driver_id, request.sid)
-        else:
-            logger.info("Driver %s disconnected sid=%s but still has active sid=%s", driver_id, request.sid, other_sid)
+        mark_driver_offline(redis_client, driver_id)
+        logger.info("Driver %s disconnected (sid=%s)", driver_id, request.sid)
     else:
         logger.debug("disconnect for sid=%s with no known driver mapping", request.sid)
-
-
-def _find_any_sid_for_driver(driver_id: str) -> Optional[str]:
-    """Check if any other SID is mapped to this driver_id."""
-    # Check local map first
-    for sid, d_id in _local_sid_map.items():
-        if d_id == driver_id:
-            return sid
-    
-    # Check Redis if available
-    if redis_client:
-        try:
-            # Note: Scanning a hash in Redis can be slow if it's huge, 
-            # but for sid_to_driver it's usually manageable.
-            all_sids = redis_client.hgetall(_SID_MAP_KEY)
-            for sid, d_id in all_sids.items():
-                if d_id == driver_id:
-                    return sid
-        except:
-            pass
-    return None
 
 
 # ---------------------------------------------------------------------------

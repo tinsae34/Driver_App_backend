@@ -9,16 +9,6 @@ import gevent
 import time
 from tolo_backend.services.location import mark_driver_offline
 
-def _get_node_url():
-    """Safely get NODE_BACKEND_URL from app config or environment."""
-    try:
-        from flask import current_app
-        return current_app.config['NODE_BACKEND_URL'].rstrip('/')
-    except:
-        import os
-        url = os.getenv("NODE_BACKEND_URL") or os.getenv("DASHBOARD_BACKEND_URL") or "https://dashboardbackend-production-9969.up.railway.app"
-        return url.rstrip('/')
-
 def login_driver(driver_id, fcm_token):
     driver = drivers_collection.find_one({"id": driver_id})
     if not driver:
@@ -60,7 +50,7 @@ def update_availability(driver_mongo_id, is_available):
     )
     
     # Sync with Node dashboard
-    url = f"{_get_node_url()}/api/internal/sync-availability"
+    url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
     payload = {"driver_id": driver_mongo_id, "is_available": is_available}
     fire_and_forget(url, payload)
 
@@ -75,13 +65,13 @@ def update_status(driver_mongo_id, is_online):
     )
     
     # Sync status with Node dashboard
-    url = f"{_get_node_url()}/api/internal/driver-status-sync"
+    url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
     payload = {"driver_id": driver_mongo_id, "is_online": is_online}
     fire_and_forget(url, payload)
 
     # If offline, also sync availability to Node dashboard
     if not is_online:
-        url_avail = f"{_get_node_url()}/api/internal/sync-availability"
+        url_avail = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
         fire_and_forget(url_avail, {"driver_id": driver_mongo_id, "is_available": False})
 
 def monitor_heartbeats(redis_client, socketio):
