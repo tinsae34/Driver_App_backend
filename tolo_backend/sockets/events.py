@@ -121,17 +121,17 @@ def _authenticate_driver(data: dict) -> Optional[str]:
     Returns the verified driver_id string, or None if auth fails.
     """
     token = data.get("token")
-    if not token:
-        return None
+    if token:
+        # ── Future: Add real JWT verification here ──────────────────────────
+        # Example:
+        # try:
+        #     payload = jwt.decode(token, current_app.config["JWT_SECRET"], algorithms=["HS256"])
+        #     return str(payload["driver_id"])
+        # except:
+        #     return None
+        pass
 
-    # ── Replace with real verification ──────────────────────────────────────
-    # Example (JWT):
-    #   import jwt
-    #   payload = jwt.decode(token, current_app.config["JWT_SECRET"], algorithms=["HS256"])
-    #   return str(payload["driver_id"])
-    # ────────────────────────────────────────────────────────────────────────
-
-    # Temporary passthrough — remove once JWT is wired up:
+    # Fallback to driver_id (temporary until JWT is fully enforced)
     driver_id = data.get("driver_id")
     return str(driver_id) if driver_id else None
 
