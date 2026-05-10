@@ -30,6 +30,7 @@ from tolo_backend.services.location import (
     mark_driver_offline,
     get_all_driver_locations,
 )
+from tolo_backend.services.driver import update_status
 
 logger = logging.getLogger(__name__)
 
@@ -251,6 +252,7 @@ def handle_disconnect():
     driver_id = _remove_sid(request.sid)
     if driver_id:
         mark_driver_offline(redis_client, driver_id)
+        update_status(driver_id, False)
         logger.info("Driver %s disconnected (sid=%s)", driver_id, request.sid)
     else:
         logger.debug("disconnect for sid=%s with no known driver mapping", request.sid)
