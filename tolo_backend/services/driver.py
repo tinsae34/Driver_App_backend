@@ -50,9 +50,13 @@ def update_availability(driver_mongo_id, is_available):
     )
     
     # Sync with Node dashboard
-    url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
-    payload = {"driver_id": driver_mongo_id, "is_available": is_available}
-    fire_and_forget(url, payload)
+    try:
+        url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
+        payload = {"driver_id": driver_mongo_id, "is_available": is_available}
+        internal_key = current_app.config.get('INTERNAL_KEY', 'tolo_internal_secret_2024')
+        fire_and_forget(url, payload, headers={"x-internal-key": internal_key})
+    except Exception:
+        pass
 
 def update_status(driver_mongo_id, is_online):
     update_data = {"is_online": is_online}
@@ -65,42 +69,50 @@ def update_status(driver_mongo_id, is_online):
     )
     
     # Sync status with Node dashboard
-    url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
-    payload = {"driver_id": driver_mongo_id, "is_online": is_online}
-    fire_and_forget(url, payload)
+    try:
+        url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
+        payload = {"driver_id": driver_mongo_id, "is_online": is_online}
+        internal_key = current_app.config.get('INTERNAL_KEY', 'tolo_internal_secret_2024')
+        fire_and_forget(url, payload, headers={"x-internal-key": internal_key})
 
-    # If offline, also sync availability to Node dashboard
-    if not is_online:
-        url_avail = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
-        fire_and_forget(url_avail, {"driver_id": driver_mongo_id, "is_available": False})
+        # If offline, also sync availability to Node dashboard
+        if not is_online:
+            url_avail = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
+            fire_and_forget(url_avail, {"driver_id": driver_mongo_id, "is_available": False}, headers={"x-internal-key": internal_key})
+    except Exception:
+        pass
 
 def monitor_heartbeats(redis_client, socketio):
+    """
+    Background task to monitor driver heartbeats.
+    Checks every 5s and marks drivers offline if silent for > 10s.
+    """
     while True:
         try:
             if not redis_client:
-                gevent.sleep(30)
+                gevent.sleep(10)
                 continue
                 
             heartbeats = redis_client.hgetall("driver_heartbeats")
             now = time.time()
             
-            for driver_id, last_seen in heartbeats.items():
-                if now - float(last_seen) > 75: # 75sec
-                    print(f"⚠️ Driver {driver_id} heartbeat stale. Marking offline.")
+            for driver_id_bytes, last_seen_bytes in heartbeats.items():
+                driver_id = driver_id_bytes.decode('utf-8') if isinstance(driver_id_bytes, bytes) else driver_id_bytes
+                last_seen = float(last_seen_bytes)
+                
+                if now - last_seen > 10: # 10sec timeout
+                    print(f"🔴 [AUTO-OFFLINE] Driver {driver_id} heartbeat stale (10s).")
                     
-                    #Cleanup local/Redis state
+                    # Cleanup Redis
                     redis_client.hdel("driver_heartbeats", driver_id)
+                    redis_client.srem("online_drivers", driver_id)
                     mark_driver_offline(redis_client, driver_id)
                     
-                    #Sync to DB & Dashboard
-                    #Note: We need the app context for fire_and_forget
+                    # Sync to DB & Dashboard
                     with socketio.app.app_context():
                         update_status(driver_id, False)
-                        
-                    # 3. Notify dashboard room directly if using admin_room
-                    socketio.emit("driver_status_updated", {"driver_id": driver_id, "is_online": False}, room="admin_room")
 
         except Exception as e:
             print(f"❌ Heartbeat Monitor Error: {e}")
             
-        gevent.sleep(30) # Check every 30 seconds
+        gevent.sleep(5) # Check every 5 seconds
