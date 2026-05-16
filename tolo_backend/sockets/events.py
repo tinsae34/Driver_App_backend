@@ -241,17 +241,41 @@ def handle_update_location(data):
     # Emitting here too would send every location update twice to dashboards.
 
 
+from tolo_backend.extensions import drivers_collection
+from bson.objectid import ObjectId
+
 @socketio.on("disconnect")
 def handle_disconnect():
     """
     Driver socket disconnected.
-    Soft-offline: marks the driver unavailable but preserves their last known
-    position briefly so the map doesn't flicker on transient reconnects.
+    Marks the driver offline in Redis, MongoDB, and notifies the Node.js dashboard.
     """
     driver_id = _remove_sid(request.sid)
     if driver_id:
+        # 1. Mark offline in Redis (TTL cleanup)
         mark_driver_offline(redis_client, driver_id)
-        logger.info("Driver %s disconnected (sid=%s)", driver_id, request.sid)
+
+        # 2. Mark offline in MongoDB
+        try:
+            drivers_collection.update_one(
+                {"_id": ObjectId(driver_id)},
+                {"$set": {"is_online": False, "last_seen": time.time()}}
+            )
+        except Exception as e:
+            logger.error("Failed to update driver %s status in MongoDB: %s", driver_id, e)
+
+        # 3. Notify Node.js Dashboard
+        try:
+            url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
+            internal_key = current_app.config.get("INTERNAL_KEY", "tolo_internal_secret_2024")
+            fire_and_forget(url, {
+                "driver_id": driver_id,
+                "is_online": False
+            }, headers={"x-internal-key": internal_key})
+        except Exception:
+            logger.exception("Failed to sync disconnect for driver %s with Node.js", driver_id)
+
+        logger.info("Driver %s disconnected and marked offline (sid=%s)", driver_id, request.sid)
     else:
         logger.debug("disconnect for sid=%s with no known driver mapping", request.sid)
 
