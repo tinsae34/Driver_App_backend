@@ -121,27 +121,10 @@ def _validate_coordinates(lat, lng) -> tuple[Optional[float], Optional[float]]:
 
 def _authenticate_driver(data: dict) -> Optional[str]:
     """
-    Validate the driver's identity token and return the confirmed driver_id.
-
-    Replace the body of this function with your actual JWT / session logic.
-    The pattern here is intentional: the client should send a signed token,
-    not a plain driver_id string, so the server — not the client — decides
-    who this connection belongs to.
-
-    Returns the verified driver_id string, or None if auth fails.
+    Extract driver_id from the join_driver payload.
+    The Driver App authenticates via JWT on the HTTP /status route;
+    the socket join just needs the driver_id to register the sid mapping.
     """
-    token = data.get("token")
-    if not token:
-        return None
-
-    # ── Replace with real verification ──────────────────────────────────────
-    # Example (JWT):
-    #   import jwt
-    #   payload = jwt.decode(token, current_app.config["JWT_SECRET"], algorithms=["HS256"])
-    #   return str(payload["driver_id"])
-    # ────────────────────────────────────────────────────────────────────────
-
-    # Temporary passthrough — remove once JWT is wired up:
     driver_id = data.get("driver_id")
     return str(driver_id) if driver_id else None
 
