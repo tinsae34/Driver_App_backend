@@ -40,9 +40,9 @@ def get_stats(driver_mongo_id):
         "canceled_deliveries": canceled_deliveries
     }
 
-def update_availability(driver_mongo_id, is_available):
+def update_availability(driver_id, is_available):
     drivers_collection.update_one(
-        {"_id": ObjectId(driver_mongo_id)},
+        {"id": str(driver_id)},
         {"$set": {
             "is_working_today": is_available,
             "last_availability_update": datetime.now()
@@ -52,33 +52,33 @@ def update_availability(driver_mongo_id, is_available):
     # Sync with Node dashboard
     try:
         url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
-        payload = {"driver_id": driver_mongo_id, "is_available": is_available}
+        payload = {"driver_id": str(driver_id), "is_available": is_available}
         internal_key = current_app.config.get('INTERNAL_KEY', 'tolo_internal_secret_2024')
         fire_and_forget(url, payload, headers={"x-internal-key": internal_key})
     except Exception:
         pass
 
-def update_status(driver_mongo_id, is_online):
+def update_status(driver_id, is_online):
     update_data = {"is_online": is_online}
     if not is_online:
         update_data["is_working_today"] = False
 
     drivers_collection.update_one(
-        {"_id": ObjectId(driver_mongo_id)},
+        {"id": str(driver_id)},
         {"$set": update_data}
     )
     
     # Sync status with Node dashboard
     try:
         url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
-        payload = {"driver_id": driver_mongo_id, "is_online": is_online}
+        payload = {"driver_id": str(driver_id), "is_online": is_online}
         internal_key = current_app.config.get('INTERNAL_KEY', 'tolo_internal_secret_2024')
         fire_and_forget(url, payload, headers={"x-internal-key": internal_key})
 
         # If offline, also sync availability to Node dashboard
         if not is_online:
             url_avail = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
-            fire_and_forget(url_avail, {"driver_id": driver_mongo_id, "is_available": False}, headers={"x-internal-key": internal_key})
+            fire_and_forget(url_avail, {"driver_id": str(driver_id), "is_available": False}, headers={"x-internal-key": internal_key})
     except Exception:
         pass
 
