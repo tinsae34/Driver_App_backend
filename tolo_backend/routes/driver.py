@@ -209,14 +209,25 @@ def update_driver_status(driver_id):
 
         update_fields = {"is_online": is_online}
         if is_online:
-            # Pre-seed last_heartbeat so the Node.js watcher doesn't
-            # mark them offline before the first socket heartbeat arrives
+            # Pre-seed last_heartbeat so MongoDB fallback watcher doesn't flag as stale
             update_fields["last_heartbeat"] = _time.time()
 
         drivers_collection.update_one(
             {"_id": ObjectId(driver_id)},
             {"$set": update_fields}
         )
+
+        # Also seed Redis TTL key so the fast Redis watcher doesn't immediately
+        # mark the driver offline before the first socket heartbeat arrives
+        if is_online and redis_client:
+            try:
+                redis_client.set(
+                    f"driver_heartbeat_ttl:{driver_id}",
+                    "1",
+                    ex=LOCATION_TTL_SECONDS
+                )
+            except Exception as e:
+                print(f"⚠️ Redis seed failed for driver {driver_id}: {e}")
 
         fire_and_forget(
             f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",

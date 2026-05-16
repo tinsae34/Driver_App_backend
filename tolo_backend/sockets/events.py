@@ -82,18 +82,34 @@ def _remove_sid(sid: str) -> Optional[str]:
 
 def _refresh_heartbeat(driver_id: str) -> None:
     """
-    Write last_heartbeat timestamp to MongoDB.
-    Uses MongoDB (not Redis) so the Node.js watcher on a separate
-    Railway project can read it from the shared database.
+    Refresh heartbeat in both Redis (TTL key) and MongoDB.
+    - Redis: Used by the Node.js watcher for fast TTL-based offline detection.
+             Requires both backends to share the same REDIS_URL.
+    - MongoDB: Fallback for when Redis is unavailable.
     """
+    driver_id = str(driver_id)
+
+    # 1. Redis TTL key — expires in LOCATION_TTL_SECONDS (10s)
+    if redis_client:
+        try:
+            redis_client.set(
+                f"driver_heartbeat_ttl:{driver_id}",
+                "1",
+                ex=LOCATION_TTL_SECONDS
+            )
+        except Exception as e:
+            logger.debug("Redis heartbeat refresh failed for driver %s: %s", driver_id, e)
+
+    # 2. MongoDB last_heartbeat — fallback for cross-service detection
     try:
         from bson import ObjectId
         drivers_collection.update_one(
-            {"_id": ObjectId(str(driver_id))},
+            {"_id": ObjectId(driver_id)},
             {"$set": {"last_heartbeat": time.time()}}
         )
     except Exception as e:
-        logger.debug("_refresh_heartbeat failed for driver %s: %s", driver_id, e)
+        logger.debug("MongoDB heartbeat refresh failed for driver %s: %s", driver_id, e)
+
 
 
 def _validate_coordinates(lat, lng) -> tuple[Optional[float], Optional[float]]:
