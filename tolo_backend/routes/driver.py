@@ -4,8 +4,6 @@ from flask_cors import cross_origin
 from bson import ObjectId
 
 from tolo_backend.extensions import drivers_collection, ordersCol, socketio, limiter
-from tolo_backend.extensions import redis_client
-from tolo_backend.services.location import LOCATION_TTL_SECONDS
 from tolo_backend.services.fcm import send_fcm_push_safe, save_driver_fcm_token
 from tolo_backend.services.otp import normalize_eth_phone, send_otp, verify_otp
 from tolo_backend.services.auth import create_driver_token
@@ -203,31 +201,13 @@ def driver_deliveries(driver_mongo_id):
 @require_driver_auth
 def update_driver_status(driver_id):
     try:
-        import time as _time
         data = request.json
         is_online = data.get("is_online", False)
 
-        update_fields = {"is_online": is_online}
-        if is_online:
-            # Pre-seed last_heartbeat so MongoDB fallback watcher doesn't flag as stale
-            update_fields["last_heartbeat"] = _time.time()
-
         drivers_collection.update_one(
             {"_id": ObjectId(driver_id)},
-            {"$set": update_fields}
+            {"$set": {"is_online": is_online}}
         )
-
-        # Also seed Redis TTL key so the fast Redis watcher doesn't immediately
-        # mark the driver offline before the first socket heartbeat arrives
-        if is_online and redis_client:
-            try:
-                redis_client.set(
-                    f"driver_heartbeat_ttl:{driver_id}",
-                    "1",
-                    ex=LOCATION_TTL_SECONDS
-                )
-            except Exception as e:
-                print(f"⚠️ Redis seed failed for driver {driver_id}: {e}")
 
         fire_and_forget(
             f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",

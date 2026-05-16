@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone
 
-LOCATION_TTL_SECONDS = 30  # heartbeat TTL — driver considered offline after 30s of silence
+LOCATION_TTL_SECONDS = 10  # driver vanishes from map after 10s of no updates
 
 
 def build_location_payload(driver_id, lat, lng):

@@ -22,14 +22,13 @@ from flask import request, current_app
 from flask_socketio import join_room, disconnect
 from gevent.pool import Pool
 
-from tolo_backend.extensions import socketio, redis_client, drivers_collection
+from tolo_backend.extensions import socketio, redis_client
 from tolo_backend.utils.async_http import fire_and_forget
 from tolo_backend.services.location import (
     build_location_payload,
     publish_location,
     mark_driver_offline,
     get_all_driver_locations,
-    LOCATION_TTL_SECONDS,
 )
 
 logger = logging.getLogger(__name__)
@@ -81,35 +80,9 @@ def _remove_sid(sid: str) -> Optional[str]:
 
 
 def _refresh_heartbeat(driver_id: str) -> None:
-    """
-    Refresh heartbeat in both Redis (TTL key) and MongoDB.
-    - Redis: Used by the Node.js watcher for fast TTL-based offline detection.
-             Requires both backends to share the same REDIS_URL.
-    - MongoDB: Fallback for when Redis is unavailable.
-    """
-    driver_id = str(driver_id)
-
-    # 1. Redis TTL key — expires in LOCATION_TTL_SECONDS (10s)
+    """Update the last-seen timestamp for a driver in Redis."""
     if redis_client:
-        try:
-            redis_client.set(
-                f"driver_heartbeat_ttl:{driver_id}",
-                "1",
-                ex=LOCATION_TTL_SECONDS
-            )
-        except Exception as e:
-            logger.debug("Redis heartbeat refresh failed for driver %s: %s", driver_id, e)
-
-    # 2. MongoDB last_heartbeat — fallback for cross-service detection
-    try:
-        from bson import ObjectId
-        drivers_collection.update_one(
-            {"_id": ObjectId(driver_id)},
-            {"$set": {"last_heartbeat": time.time()}}
-        )
-    except Exception as e:
-        logger.debug("MongoDB heartbeat refresh failed for driver %s: %s", driver_id, e)
-
+        redis_client.hset("driver_heartbeats", str(driver_id), time.time())
 
 
 def _validate_coordinates(lat, lng) -> tuple[Optional[float], Optional[float]]:
@@ -137,10 +110,27 @@ def _validate_coordinates(lat, lng) -> tuple[Optional[float], Optional[float]]:
 
 def _authenticate_driver(data: dict) -> Optional[str]:
     """
-    Extract driver_id from the join_driver payload.
-    The Driver App authenticates via JWT on the HTTP /status route;
-    the socket join just needs the driver_id to register the sid mapping.
+    Validate the driver's identity token and return the confirmed driver_id.
+
+    Replace the body of this function with your actual JWT / session logic.
+    The pattern here is intentional: the client should send a signed token,
+    not a plain driver_id string, so the server — not the client — decides
+    who this connection belongs to.
+
+    Returns the verified driver_id string, or None if auth fails.
     """
+    token = data.get("token")
+    if not token:
+        return None
+
+    # ── Replace with real verification ──────────────────────────────────────
+    # Example (JWT):
+    #   import jwt
+    #   payload = jwt.decode(token, current_app.config["JWT_SECRET"], algorithms=["HS256"])
+    #   return str(payload["driver_id"])
+    # ────────────────────────────────────────────────────────────────────────
+
+    # Temporary passthrough — remove once JWT is wired up:
     driver_id = data.get("driver_id")
     return str(driver_id) if driver_id else None
 
