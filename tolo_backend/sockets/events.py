@@ -29,6 +29,7 @@ from tolo_backend.services.location import (
     publish_location,
     mark_driver_offline,
     get_all_driver_locations,
+    LOCATION_TTL_SECONDS,
 )
 
 logger = logging.getLogger(__name__)
@@ -80,9 +81,13 @@ def _remove_sid(sid: str) -> Optional[str]:
 
 
 def _refresh_heartbeat(driver_id: str) -> None:
-    """Update the last-seen timestamp for a driver in Redis."""
+    """Update the last-seen timestamp and TTL for a driver in Redis."""
     if redis_client:
-        redis_client.hset("driver_heartbeats", str(driver_id), time.time())
+        pipe = redis_client.pipeline()
+        pipe.hset("driver_heartbeats", str(driver_id), time.time())
+        # Keep the driver "alive" for the background watcher (Node.js)
+        pipe.set(f"driver_location_ttl:{driver_id}", "1", ex=LOCATION_TTL_SECONDS)
+        pipe.execute()
 
 
 def _validate_coordinates(lat, lng) -> tuple[Optional[float], Optional[float]]:
