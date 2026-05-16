@@ -59,6 +59,8 @@ def _register_sid(sid: str, driver_id: str) -> None:
     """Persist sid → driver_id mapping in Redis (TTL: 2 h safety net)."""
     if redis_client:
         redis_client.hset(_SID_MAP_KEY, sid, driver_id)
+        # Add to the global "Online" set so the monitor knows to check this driver
+        redis_client.sadd("online_drivers", str(driver_id))
     # Always keep a local fallback so single-worker deploys still work
     # even when Redis is unavailable.
 
@@ -85,6 +87,8 @@ def _refresh_heartbeat(driver_id: str) -> None:
     if redis_client:
         pipe = redis_client.pipeline()
         pipe.hset("driver_heartbeats", str(driver_id), time.time())
+        # Ensure they are in the online set
+        pipe.sadd("online_drivers", str(driver_id))
         # Keep the driver "alive" for the background watcher (Node.js)
         pipe.set(f"driver_location_ttl:{driver_id}", "1", ex=LOCATION_TTL_SECONDS)
         pipe.execute()
