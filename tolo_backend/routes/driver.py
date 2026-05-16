@@ -203,22 +203,20 @@ def driver_deliveries(driver_mongo_id):
 @require_driver_auth
 def update_driver_status(driver_id):
     try:
+        import time as _time
         data = request.json
         is_online = data.get("is_online", False)
 
+        update_fields = {"is_online": is_online}
+        if is_online:
+            # Pre-seed last_heartbeat so the Node.js watcher doesn't
+            # mark them offline before the first socket heartbeat arrives
+            update_fields["last_heartbeat"] = _time.time()
+
         drivers_collection.update_one(
             {"_id": ObjectId(driver_id)},
-            {"$set": {"is_online": is_online}}
+            {"$set": update_fields}
         )
-
-        # Pre-seed the heartbeat TTL so the Node.js watcher doesn't
-        # immediately mark them offline before the first heartbeat arrives
-        if is_online and redis_client:
-            redis_client.set(
-                f"driver_heartbeat_ttl:{driver_id}",
-                "1",
-                ex=LOCATION_TTL_SECONDS
-            )
 
         fire_and_forget(
             f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",

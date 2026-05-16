@@ -22,7 +22,7 @@ from flask import request, current_app
 from flask_socketio import join_room, disconnect
 from gevent.pool import Pool
 
-from tolo_backend.extensions import socketio, redis_client
+from tolo_backend.extensions import socketio, redis_client, drivers_collection
 from tolo_backend.utils.async_http import fire_and_forget
 from tolo_backend.services.location import (
     build_location_payload,
@@ -81,13 +81,19 @@ def _remove_sid(sid: str) -> Optional[str]:
 
 
 def _refresh_heartbeat(driver_id: str) -> None:
-    """Update the last-seen timestamp and heartbeat TTL for a driver in Redis."""
-    if redis_client:
-        pipe = redis_client.pipeline()
-        pipe.hset("driver_heartbeats", str(driver_id), time.time())
-        # Dedicated heartbeat key — works even when location tracking is disabled
-        pipe.set(f"driver_heartbeat_ttl:{driver_id}", "1", ex=LOCATION_TTL_SECONDS)
-        pipe.execute()
+    """
+    Write last_heartbeat timestamp to MongoDB.
+    Uses MongoDB (not Redis) so the Node.js watcher on a separate
+    Railway project can read it from the shared database.
+    """
+    try:
+        from bson import ObjectId
+        drivers_collection.update_one(
+            {"_id": ObjectId(str(driver_id))},
+            {"$set": {"last_heartbeat": time.time()}}
+        )
+    except Exception as e:
+        logger.debug("_refresh_heartbeat failed for driver %s: %s", driver_id, e)
 
 
 def _validate_coordinates(lat, lng) -> tuple[Optional[float], Optional[float]]:
