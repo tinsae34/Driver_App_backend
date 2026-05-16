@@ -4,6 +4,8 @@ from flask_cors import cross_origin
 from bson import ObjectId
 
 from tolo_backend.extensions import drivers_collection, ordersCol, socketio, limiter
+from tolo_backend.extensions import redis_client
+from tolo_backend.services.location import LOCATION_TTL_SECONDS
 from tolo_backend.services.fcm import send_fcm_push_safe, save_driver_fcm_token
 from tolo_backend.services.otp import normalize_eth_phone, send_otp, verify_otp
 from tolo_backend.services.auth import create_driver_token
@@ -208,6 +210,15 @@ def update_driver_status(driver_id):
             {"_id": ObjectId(driver_id)},
             {"$set": {"is_online": is_online}}
         )
+
+        # Pre-seed the heartbeat TTL so the Node.js watcher doesn't
+        # immediately mark them offline before the first heartbeat arrives
+        if is_online and redis_client:
+            redis_client.set(
+                f"driver_heartbeat_ttl:{driver_id}",
+                "1",
+                ex=LOCATION_TTL_SECONDS
+            )
 
         fire_and_forget(
             f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",
