@@ -40,9 +40,9 @@ def get_stats(driver_mongo_id):
         "canceled_deliveries": canceled_deliveries
     }
 
-def update_availability(driver_id, is_available):
+def update_availability(driver_mongo_id, is_available):
     drivers_collection.update_one(
-        {"id": str(driver_id)},
+        {"_id": ObjectId(driver_mongo_id)},
         {"$set": {
             "is_working_today": is_available,
             "last_availability_update": datetime.now()
@@ -50,69 +50,57 @@ def update_availability(driver_id, is_available):
     )
     
     # Sync with Node dashboard
-    try:
-        url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
-        payload = {"driver_id": str(driver_id), "is_available": is_available}
-        internal_key = current_app.config.get('INTERNAL_KEY', 'tolo_internal_secret_2024')
-        fire_and_forget(url, payload, headers={"x-internal-key": internal_key})
-    except Exception:
-        pass
+    url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
+    payload = {"driver_id": driver_mongo_id, "is_available": is_available}
+    fire_and_forget(url, payload)
 
-def update_status(driver_id, is_online):
+def update_status(driver_mongo_id, is_online):
     update_data = {"is_online": is_online}
     if not is_online:
         update_data["is_working_today"] = False
 
     drivers_collection.update_one(
-        {"id": str(driver_id)},
+        {"_id": ObjectId(driver_mongo_id)},
         {"$set": update_data}
     )
     
     # Sync status with Node dashboard
-    try:
-        url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
-        payload = {"driver_id": str(driver_id), "is_online": is_online}
-        internal_key = current_app.config.get('INTERNAL_KEY', 'tolo_internal_secret_2024')
-        fire_and_forget(url, payload, headers={"x-internal-key": internal_key})
+    url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
+    payload = {"driver_id": driver_mongo_id, "is_online": is_online}
+    fire_and_forget(url, payload)
 
-        # If offline, also sync availability to Node dashboard
-        if not is_online:
-            url_avail = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
-            fire_and_forget(url_avail, {"driver_id": str(driver_id), "is_available": False}, headers={"x-internal-key": internal_key})
-    except Exception:
-        pass
+    # If offline, also sync availability to Node dashboard
+    if not is_online:
+        url_avail = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
+        fire_and_forget(url_avail, {"driver_id": driver_mongo_id, "is_available": False})
 
 def monitor_heartbeats(redis_client, socketio):
-    """
-    Background task to monitor driver heartbeats.
-    Checks every 5s and marks drivers offline if silent for > 10s.
-    """
     while True:
         try:
             if not redis_client:
-                gevent.sleep(10)
+                gevent.sleep(30)
                 continue
                 
             heartbeats = redis_client.hgetall("driver_heartbeats")
             now = time.time()
             
-            for driver_id_bytes, last_seen_bytes in heartbeats.items():
-                driver_id = driver_id_bytes.decode('utf-8') if isinstance(driver_id_bytes, bytes) else driver_id_bytes
-                last_seen = float(last_seen_bytes)
-                
-                if now - last_seen > 10: # 10sec timeout
-                    print(f"🔴 [AUTO-OFFLINE] Driver {driver_id} heartbeat stale (10s).")
+            for driver_id, last_seen in heartbeats.items():
+                if now - float(last_seen) > 75: # 75sec
+                    print(f"⚠️ Driver {driver_id} heartbeat stale. Marking offline.")
                     
-                    # Cleanup Redis
+                    #Cleanup local/Redis state
                     redis_client.hdel("driver_heartbeats", driver_id)
-                    redis_client.srem("online_drivers", driver_id)
                     mark_driver_offline(redis_client, driver_id)
                     
-                    # Sync to DB & Dashboard
+                    #Sync to DB & Dashboard
+                    #Note: We need the app context for fire_and_forget
                     with socketio.app.app_context():
                         update_status(driver_id, False)
+                        
+                    # 3. Notify dashboard room directly if using admin_room
+                    socketio.emit("driver_status_updated", {"driver_id": driver_id, "is_online": False}, room="admin_room")
 
         except Exception as e:
             print(f"❌ Heartbeat Monitor Error: {e}")
             
-        gevent.sleep(5) # Check every 5 seconds
+        gevent.sleep(30) # Check every 30 seconds
