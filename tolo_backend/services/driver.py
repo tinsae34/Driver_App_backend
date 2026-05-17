@@ -55,7 +55,7 @@ def update_availability(driver_mongo_id, is_available):
     fire_and_forget(url, payload)
 
 def update_status(driver_mongo_id, is_online):
-    update_data = {"is_online": is_online}
+    update_data = {"is_online": is_online, "last_seen": time.time()}
     if not is_online:
         update_data["is_working_today"] = False
 

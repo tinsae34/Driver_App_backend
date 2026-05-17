@@ -173,6 +173,25 @@ def handle_join_admin_room():
     logger.info("Admin joined (sid=%s), sent %d driver locations", request.sid, len(locations))
 
 
+@socketio.on("driver_online")
+def handle_driver_online(data):
+    """
+    Called when driver app explicitly goes online.
+    """
+    driver_id = data.get("driverId") or data.get("driver_id")
+    if not driver_id:
+        return
+        
+    from tolo_backend.services.driver import update_status
+    update_status(driver_id, True)
+    
+    # Register sid if not registered
+    _register_sid(request.sid, driver_id)
+    _refresh_heartbeat(driver_id)
+    logger.info("driver_online received for driver %s (sid=%s)", driver_id, request.sid)
+
+
+@socketio.on("driver_heartbeat")
 @socketio.on("heartbeat")
 def handle_heartbeat(data):
     """
