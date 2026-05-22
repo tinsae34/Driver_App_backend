@@ -56,7 +56,9 @@ def update_availability(driver_mongo_id, is_available):
 
 def update_status(driver_mongo_id, is_online):
     update_data = {"is_online": is_online, "last_seen": time.time()}
-    if not is_online:
+    if is_online:
+        update_data["last_heartbeat"] = datetime.utcnow()
+    else:
         update_data["is_working_today"] = False
 
     drivers_collection.update_one(
