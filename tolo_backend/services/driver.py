@@ -4,7 +4,7 @@ from tolo_backend.utils.time import get_forced_local_time
 from tolo_backend.services.fcm import save_driver_fcm_token
 from tolo_backend.utils.async_http import fire_and_forget
 from flask import current_app
-from datetime import datetime
+from datetime import datetime, timedelta
 import gevent
 import time
 from tolo_backend.services.location import mark_driver_offline
@@ -55,9 +55,10 @@ def update_availability(driver_mongo_id, is_available):
     fire_and_forget(url, payload)
 
 def update_status(driver_mongo_id, is_online):
-    update_data = {"is_online": is_online, "last_seen": time.time()}
+    now_utc = datetime.utcnow()
+    update_data = {"is_online": is_online, "last_seen": now_utc}
     if is_online:
-        update_data["last_heartbeat"] = datetime.utcnow()
+        update_data["last_heartbeat"] = now_utc
     else:
         update_data["is_working_today"] = False
 
@@ -77,32 +78,54 @@ def update_status(driver_mongo_id, is_online):
         fire_and_forget(url_avail, {"driver_id": driver_mongo_id, "is_available": False})
 
 def monitor_heartbeats(redis_client, socketio):
+    # Production-grade Heartbeat timeouts:
+    # Android service sends updates every 5 seconds.
+    # We poll every 15 seconds, marking drivers offline if they haven't responded for 20 seconds.
+    TIMEOUT_SECONDS = 20
+    CHECK_INTERVAL = 15
+
     while True:
         try:
-            if not redis_client:
-                gevent.sleep(30)
-                continue
-                
-            heartbeats = redis_client.hgetall("driver_heartbeats")
-            now = time.time()
-            
-            for driver_id, last_seen in heartbeats.items():
-                if now - float(last_seen) > 75: # 75sec
-                    print(f"⚠️ Driver {driver_id} heartbeat stale. Marking offline.")
-                    
-                    #Cleanup local/Redis state
-                    redis_client.hdel("driver_heartbeats", driver_id)
-                    mark_driver_offline(redis_client, driver_id)
-                    
-                    #Sync to DB & Dashboard
-                    #Note: We need the app context for fire_and_forget
+            now_utc = datetime.utcnow()
+            threshold = now_utc - timedelta(seconds=TIMEOUT_SECONDS)
+
+            # Retrieve only online drivers who are stale
+            stale_drivers = list(drivers_collection.find({
+                "is_online": True,
+                "last_seen": {"$lt": threshold}
+            }))
+
+            if stale_drivers:
+                print(f"🕒 [Heartbeat Monitor] Found {len(stale_drivers)} stale online driver(s).")
+                for driver in stale_drivers:
+                    driver_id_str = str(driver["_id"])
+                    driver_name = driver.get("name", "Unknown")
+                    print(f"🔴 Driver {driver_id_str} ({driver_name}) heartbeat stale (last seen: {driver.get('last_seen')}). Marking offline.")
+
+                    # 1. Clean up Redis state if redis is active
+                    if redis_client:
+                        try:
+                            redis_client.hdel("driver_heartbeats", driver_id_str)
+                            mark_driver_offline(redis_client, driver_id_str)
+                        except Exception as re:
+                            print(f"⚠️ Redis cleanup failed for stale driver {driver_id_str}: {re}")
+
+                    # 2. Update status in MongoDB and trigger Node.js dashboard sync
                     with socketio.app.app_context():
-                        update_status(driver_id, False)
-                        
-                    # 3. Notify dashboard room directly if using admin_room
-                    socketio.emit("driver_status_updated", {"driver_id": driver_id, "is_online": False}, room="admin_room")
+                        update_status(driver_id_str, False)
+
+                    # 3. Notify dashboard room directly via Socket.IO
+                    socketio.emit(
+                        "driver_status_updated",
+                        {
+                            "driver_id": driver_id_str,
+                            "is_online": False,
+                            "last_seen": now_utc.isoformat() + "Z"
+                        },
+                        room="admin_room"
+                    )
 
         except Exception as e:
-            print(f"❌ Heartbeat Monitor Error: {e}")
-            
-        gevent.sleep(30) # Check every 30 seconds
+            print(f"❌ Database Heartbeat Monitor Worker Error: {e}")
+
+        gevent.sleep(CHECK_INTERVAL)

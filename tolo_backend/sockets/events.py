@@ -305,9 +305,10 @@ def handle_disconnect():
 
         # 2. Mark offline in MongoDB
         try:
+            from datetime import datetime
             drivers_collection.update_one(
                 {"_id": ObjectId(driver_id)},
-                {"$set": {"is_online": False, "last_seen": time.time()}}
+                {"$set": {"is_online": False, "last_seen": datetime.utcnow()}}
             )
         except Exception as e:
             logger.error("Failed to update driver %s status in MongoDB: %s", driver_id, e)

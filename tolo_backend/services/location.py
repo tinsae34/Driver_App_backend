@@ -4,13 +4,16 @@ from datetime import datetime, timezone
 LOCATION_TTL_SECONDS = 10  # driver vanishes from map after 10s of no updates
 
 
-def build_location_payload(driver_id, lat, lng):
-    return {
+def build_location_payload(driver_id, lat, lng, accuracy=None):
+    payload = {
         "driver_id": str(driver_id),
         "latitude": float(lat),
         "longitude": float(lng),
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
+    if accuracy is not None:
+        payload["accuracy"] = float(accuracy)
+    return payload
 
 
 def publish_location(redis_client, payload):
@@ -37,8 +40,8 @@ def publish_location(redis_client, payload):
         print(f"⚠️ Failed to publish location: {e}")
         return False
 
-def save_driver_location(redis_client, driver_id, lat, lng):
-    payload = build_location_payload(driver_id, lat, lng)
+def save_driver_location(redis_client, driver_id, lat, lng, accuracy=None):
+    payload = build_location_payload(driver_id, lat, lng, accuracy)
     return publish_location(redis_client, payload)
 
 def mark_driver_offline(redis_client, driver_id):
