@@ -61,14 +61,19 @@ def update_availability(driver_mongo_id, is_available):
     fire_and_forget(url, payload)
 
 def update_status(driver_mongo_id, is_online):
-    """
-    DEPRECATED: Status updates now handled by Node.js PresenceManager.
-    This function only syncs to Node.js dashboard, does NOT update MongoDB.
-    MongoDB updates are handled by PresenceManager via Redis TTL expiration.
-    """
-    # DO NOT update MongoDB here - PresenceManager owns driver status
-    # Only notify Node.js dashboard to trigger PresenceManager
+    now_utc = datetime.utcnow()
+    update_data = {"is_online": is_online, "last_seen": now_utc}
+    if is_online:
+        update_data["last_heartbeat"] = now_utc
+    else:
+        update_data["is_working_today"] = False
+
+    drivers_collection.update_one(
+        {"_id": ObjectId(driver_mongo_id)},
+        {"$set": update_data}
+    )
     
+    # Sync status with Node dashboard
     url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
     payload = {"driver_id": driver_mongo_id, "is_online": is_online}
     fire_and_forget(url, payload)
@@ -79,21 +84,6 @@ def update_status(driver_mongo_id, is_online):
         fire_and_forget(url_avail, {"driver_id": driver_mongo_id, "is_available": False})
 
 def monitor_heartbeats(app, redis_client, socketio):
-    """
-    DEPRECATED: Heartbeat monitoring now handled by Node.js PresenceManager.
-    
-    PresenceManager uses Redis TTL keys with 90-second expiration.
-    This Python monitor is disabled to prevent conflicts.
-    
-    To re-enable (not recommended):
-    - Uncomment the code below
-    - Ensure TIMEOUT_SECONDS matches PresenceManager's PRESENCE_TTL
-    """
-    print("⚠️ Python heartbeat monitor is DISABLED - Node.js PresenceManager handles this")
-    return
-    
-    # DISABLED CODE BELOW - DO NOT UNCOMMENT WITHOUT COORDINATING WITH NODE.JS
-    """
     # Production-grade Heartbeat timeouts:
     # Android service sends updates every 5 seconds.
     # We poll every 15 seconds, marking drivers offline if they haven't responded for 20 seconds.
@@ -145,4 +135,3 @@ def monitor_heartbeats(app, redis_client, socketio):
             print(f"❌ Database Heartbeat Monitor Worker Error: {e}")
 
         gevent.sleep(CHECK_INTERVAL)
-    """
