@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 from tolo_backend.utils.auth import require_internal_key
 from tolo_backend.extensions import socketio, drivers_collection
 from tolo_backend.services.internal import notify_driver_logic, notify_all_drivers_logic

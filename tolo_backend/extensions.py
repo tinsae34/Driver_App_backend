@@ -7,17 +7,59 @@ import firebase_admin
 from firebase_admin import credentials
 import json
 
+class CollectionProxy:
+    def __init__(self, target_name):
+        self._target_name = target_name
+
+    @property
+    def _collection(self):
+        val = globals()[self._target_name]
+        if val is None:
+            raise RuntimeError(f"MongoDB collection {self._target_name} not initialized yet")
+        return val
+
+    def __getattr__(self, name):
+        return getattr(self._collection, name)
+
+    def __getitem__(self, item):
+        return self._collection[item]
+
+    def __bool__(self):
+        return globals()[self._target_name] is not None
+
+
+class RedisProxy:
+    @property
+    def _client(self):
+        val = globals()["_redis_client"]
+        if val is None:
+            raise RuntimeError("Redis client not initialized yet")
+        return val
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+    def __bool__(self):
+        return globals()["_redis_client"] is not None
+
+
 socketio = SocketIO()
 mongo_client: MongoClient = None
-redis_client: redis.Redis = None
+
+# Backing internal variables (initially None, bound by init methods)
+_redis_client = None
+_ordersCol = None
+_drivers_collection = None
+_otps_collection = None
+
+# Public proxies — imported statically by other modules
+redis_client = RedisProxy()
+ordersCol = CollectionProxy("_ordersCol")
+drivers_collection = CollectionProxy("_drivers_collection")
+otps_collection = CollectionProxy("_otps_collection")
 
 # Limiter — init_app() called inside init_extensions once app is available
 limiter = Limiter(key_func=get_remote_address)
-
-# MongoDB collections — set during init, imported directly by routes/services
-ordersCol = None
-drivers_collection = None
-otps_collection = None
 
 
 def init_extensions(app):
@@ -73,7 +115,7 @@ def _init_firebase(app):
 
 
 def _init_mongo(app):
-    global mongo_client, ordersCol, drivers_collection, otps_collection
+    global mongo_client, _ordersCol, _drivers_collection, _otps_collection
 
     mongo_client = MongoClient(
         app.config["MONGO_URI"],
@@ -93,11 +135,11 @@ def _init_mongo(app):
         raise
 
     db_orders = mongo_client["tolo_delivery"]
-    ordersCol = db_orders["deliveries"]
+    _ordersCol = db_orders["deliveries"]
 
     db_drivers = mongo_client["drivers"]
-    drivers_collection = db_drivers["drivers"]
-    otps_collection = db_drivers["otps"]
+    _drivers_collection = db_drivers["drivers"]
+    _otps_collection = db_drivers["otps"]
 
     # Ensure indexes — runs every startup, no-op if already exist
     _ensure_indexes()
@@ -139,12 +181,12 @@ def _ensure_indexes():
 
 
 def _init_redis(app):
-    global redis_client
+    global _redis_client
 
     redis_url = app.config.get("REDIS_URL")
     if not redis_url:
         print("⚠️ REDIS_URL not set — running without Redis (fallback mode)")
-        redis_client = None
+        _redis_client = None
         return
 
     try:
@@ -161,11 +203,11 @@ def _init_redis(app):
         # 🔥 ENABLE TTL EVENTS (CRITICAL)
         r.config_set("notify-keyspace-events", "Ex")
 
-        redis_client = r
+        _redis_client = r
         print("✅ Redis connected (keyspace events enabled)")
     except Exception as e:
         print(f"⚠️ Redis connection failed: {e} — running in fallback mode")
-        redis_client = None
+        _redis_client = None
 
 
 def _init_socketio(app):
