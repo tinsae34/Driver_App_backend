@@ -103,32 +103,39 @@ def _init_mongo(app):
     _ensure_indexes()
 
 
+def _safe_create_index(collection, keys, **kwargs):
+    try:
+        collection.create_index(keys, **kwargs)
+    except Exception as e:
+        # Catch index name conflicts or existing index with different options gracefully
+        print(f"⚠️ Skipped index creation for {keys} on {collection.name}: {e}")
+
 def _ensure_indexes():
     """
     Creates all indexes at startup. Safe to run repeatedly —
-    MongoDB skips creation if the index already exists.
+    skips or logs conflicts rather than crashing the app.
     """
     # ---------- orders / deliveries ----------
-    ordersCol.create_index([("status", ASCENDING)], name="idx_status")
-    ordersCol.create_index([("assigned_driver_id", ASCENDING)], name="idx_assigned_driver_id")
-    ordersCol.create_index([("createdAt", DESCENDING)], name="idx_created_desc")
-    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("status", ASCENDING)], name="idx_driver_status")
-    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING)], name="idx_driver_created_desc")
-    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING), ("status", ASCENDING)], name="idx_driver_created_status")
+    _safe_create_index(ordersCol, [("status", ASCENDING)], name="idx_status")
+    _safe_create_index(ordersCol, [("assigned_driver_id", ASCENDING)], name="idx_assigned_driver_id")
+    _safe_create_index(ordersCol, [("createdAt", DESCENDING)], name="idx_created_desc")
+    _safe_create_index(ordersCol, [("assigned_driver_id", ASCENDING), ("status", ASCENDING)], name="idx_driver_status")
+    _safe_create_index(ordersCol, [("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING)], name="idx_driver_created_desc")
+    _safe_create_index(ordersCol, [("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING), ("status", ASCENDING)], name="idx_driver_created_status")
 
     # ---------- drivers ----------
-    drivers_collection.create_index([("is_online", ASCENDING)], name="idx_is_online")
-    drivers_collection.create_index([("id", ASCENDING)], name="idx_driver_login_id", unique=True)
-    drivers_collection.create_index([("phone", ASCENDING)], name="idx_driver_phone", unique=True)
-    drivers_collection.create_index([("fcm_token", ASCENDING)], name="idx_fcm_token", sparse=True)
-    drivers_collection.create_index([("is_working_today", ASCENDING)], name="idx_is_working_today")
-    drivers_collection.create_index([("driver_type", ASCENDING)], name="idx_driver_type")
+    _safe_create_index(drivers_collection, [("is_online", ASCENDING)], name="idx_is_online")
+    _safe_create_index(drivers_collection, [("id", ASCENDING)], name="idx_driver_login_id", unique=True)
+    _safe_create_index(drivers_collection, [("phone", ASCENDING)], name="idx_driver_phone", unique=True)
+    _safe_create_index(drivers_collection, [("fcm_token", ASCENDING)], name="idx_fcm_token", sparse=True)
+    _safe_create_index(drivers_collection, [("is_working_today", ASCENDING)], name="idx_is_working_today")
+    _safe_create_index(drivers_collection, [("driver_type", ASCENDING)], name="idx_driver_type")
 
     # ---------- otps ----------
-    otps_collection.create_index([("phone", ASCENDING)], name="idx_otp_phone", unique=True)
-    otps_collection.create_index([("expires_at", ASCENDING)], name="idx_otp_ttl", expireAfterSeconds=0)
+    _safe_create_index(otps_collection, [("phone", ASCENDING)], name="idx_otp_phone", unique=True)
+    _safe_create_index(otps_collection, [("expires_at", ASCENDING)], name="idx_otp_ttl", expireAfterSeconds=0)
 
-    print("✅ MongoDB indexes ensured")
+    print("✅ MongoDB indexes check completed")
 
 
 def _init_redis(app):
