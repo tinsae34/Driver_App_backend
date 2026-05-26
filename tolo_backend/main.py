@@ -43,7 +43,7 @@ def create_app():
     # Start Background Monitor for Stale Drivers
     from tolo_backend.services.driver import monitor_heartbeats
     from tolo_backend.extensions import redis_client
-    socketio.start_background_task(monitor_heartbeats, redis_client, socketio)
+    socketio.start_background_task(monitor_heartbeats, app, redis_client, socketio)
     
     return app
 

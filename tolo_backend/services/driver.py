@@ -77,7 +77,7 @@ def update_status(driver_mongo_id, is_online):
         url_avail = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
         fire_and_forget(url_avail, {"driver_id": driver_mongo_id, "is_available": False})
 
-def monitor_heartbeats(redis_client, socketio):
+def monitor_heartbeats(app, redis_client, socketio):
     # Production-grade Heartbeat timeouts:
     # Android service sends updates every 5 seconds.
     # We poll every 15 seconds, marking drivers offline if they haven't responded for 20 seconds.
@@ -111,7 +111,7 @@ def monitor_heartbeats(redis_client, socketio):
                             print(f"⚠️ Redis cleanup failed for stale driver {driver_id_str}: {re}")
 
                     # 2. Update status in MongoDB and trigger Node.js dashboard sync
-                    with socketio.app.app_context():
+                    with app.app_context():
                         update_status(driver_id_str, False)
 
                     # 3. Notify dashboard room directly via Socket.IO
