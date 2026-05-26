@@ -82,11 +82,15 @@ def internal_driver_location():
         lng = data.get("longitude")
         accuracy = data.get("accuracy")
 
+        print(f"🛰️ [INCOMING GPS] Driver={driver_id}, Lat={lat}, Lng={lng}, Acc={accuracy}")
+
         # 1. Validation & Payload Parsing
         if not driver_id:
+            print("⚠️ Missing driver_id in payload")
             return jsonify({"success": False, "message": "Missing driver_id"}), 400
         
         if lat is None or lng is None:
+            print("⚠️ Missing latitude or longitude in payload")
             return jsonify({"success": False, "message": "Missing coordinates"}), 400
 
         try:
@@ -95,10 +99,12 @@ def internal_driver_location():
             if accuracy is not None:
                 accuracy = float(accuracy)
         except (ValueError, TypeError):
+            print("⚠️ Coordinates or accuracy are non-numeric")
             return jsonify({"success": False, "message": "Coordinates/accuracy must be numeric"}), 400
 
         # Geo-bounds checking
         if not (-90.0 <= lat <= 90.0) or not (-180.0 <= lng <= 180.0):
+            print(f"⚠️ Coordinates out of geographic range: ({lat}, {lng})")
             return jsonify({"success": False, "message": "Coordinates out of geographic range"}), 400
 
         # 2. Database update and reconnect handling
@@ -107,6 +113,7 @@ def internal_driver_location():
 
         driver = drivers_collection.find_one(query, {"is_online": 1, "name": 1})
         if not driver:
+            print(f"⚠️ Heartbeat/Location update received for unregistered driver: {driver_id}")
             current_app.logger.warning(f"⚠️ Heartbeat/Location update received for unregistered driver: {driver_id}")
             return jsonify({"success": False, "message": "Driver not found"}), 404
 
@@ -126,9 +133,11 @@ def internal_driver_location():
 
         # Thread-safe direct atomic update
         drivers_collection.update_one({"_id": driver["_id"]}, {"$set": update_fields})
+        print(f"✅ Updated MongoDB location & heartbeats for Driver {driver_mongo_id}")
 
         # Transition handling (reconnect)
         if not was_online:
+            print(f"🟢 Driver {driver_mongo_id} ({driver.get('name', 'Unknown')}) reconnected/came online.")
             current_app.logger.info(f"🟢 Driver {driver_mongo_id} ({driver.get('name', 'Unknown')}) reconnected/came online.")
             from tolo_backend.services.driver import update_status
             update_status(driver_mongo_id, True)
@@ -144,6 +153,7 @@ def internal_driver_location():
 
         # 3. Publish to Redis (real-time stream tracking fallback)
         success = save_driver_location(redis_client, driver_mongo_id, lat, lng, accuracy)
+        print(f"✅ Published location of Driver {driver_mongo_id} to Redis (Success={success})")
 
         # Update heartbeat hash in Redis for fast access/legacy compatibility if needed
         if redis_client:
@@ -155,6 +165,7 @@ def internal_driver_location():
         return jsonify({"success": True, "redis_sync": success})
 
     except Exception as e:
+        print(f"❌ Error in /api/internal/driver-location: {e}")
         current_app.logger.error(f"❌ Error in /api/internal/driver-location: {e}", exc_info=True)
         return jsonify({"success": False, "message": "Internal Server Error"}), 500
 
