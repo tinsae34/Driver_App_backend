@@ -1,3 +1,4 @@
+import logging
 from bson.objectid import ObjectId
 from tolo_backend.extensions import drivers_collection, ordersCol
 from tolo_backend.utils.time import get_forced_local_time
@@ -62,21 +63,14 @@ def update_availability(driver_mongo_id, is_available):
 
 def update_status(driver_mongo_id, is_online):
     """
-    DEPRECATED: Status updates now handled by Node.js PresenceManager.
-    This function only syncs to Node.js dashboard, does NOT update MongoDB.
-    MongoDB updates are handled by PresenceManager via Redis TTL expiration.
+    DEPRECATED: Status updates now handled by Python PresenceManager.
+    This function is kept for backward compatibility but does nothing.
+    PresenceManager owns all driver status updates.
     """
-    # DO NOT update MongoDB here - PresenceManager owns driver status
-    # Only notify Node.js dashboard to trigger PresenceManager
-    
-    url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
-    payload = {"driver_id": driver_mongo_id, "is_online": is_online}
-    fire_and_forget(url, payload)
-
-    # If offline, also sync availability to Node dashboard
-    if not is_online:
-        url_avail = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
-        fire_and_forget(url_avail, {"driver_id": driver_mongo_id, "is_available": False})
+    # DO NOT update MongoDB or Redis here - PresenceManager owns driver status
+    logger = logging.getLogger(__name__)
+    logger.warning("update_status() called but is deprecated - PresenceManager handles this now")
+    pass
 
 def monitor_heartbeats(app, redis_client, socketio):
     """
