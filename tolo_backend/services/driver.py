@@ -80,9 +80,9 @@ def update_status(driver_mongo_id, is_online):
 def monitor_heartbeats(redis_client, socketio):
     # Production-grade Heartbeat timeouts:
     # Android service sends updates every 5 seconds.
-    # We poll every 15 seconds, marking drivers offline if they haven't responded for 20 seconds.
-    TIMEOUT_SECONDS = 8
-    CHECK_INTERVAL = 2
+    # We poll every 10 seconds, marking drivers offline if they haven't responded for 30 seconds.
+    TIMEOUT_SECONDS = 30
+    CHECK_INTERVAL = 10
 
     while True:
         try:
