@@ -8,6 +8,7 @@ from bson.objectid import ObjectId
 import time
 from tolo_backend.services.location import save_driver_location
 from tolo_backend.extensions import redis_client
+from tolo_backend.utils.async_http import fire_and_forget
 
 internal_bp = Blueprint("internal", __name__)
 
