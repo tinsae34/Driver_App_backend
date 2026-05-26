@@ -28,10 +28,11 @@ BATCH_INTERVAL_SECONDS = 3
 class PresenceManager:
     """Manages driver online/offline presence using Redis TTL keys"""
     
-    def __init__(self, redis_client, drivers_collection, socketio):
+    def __init__(self, redis_client, drivers_collection, socketio, app):
         self.redis = redis_client
         self.drivers_collection = drivers_collection
         self.socketio = socketio
+        self.app = app  # Store Flask app for context
         self.offline_queue: Set[str] = set()
         self.running = False
         
@@ -174,7 +175,12 @@ class PresenceManager:
         try:
             # Create a separate Redis client for pub/sub
             import redis
-            subscriber = redis.from_url(current_app.config.get('REDIS_URL'))
+            
+            # Get Redis URL from app config (within app context)
+            with self.app.app_context():
+                redis_url = self.app.config.get('REDIS_URL')
+            
+            subscriber = redis.from_url(redis_url)
             pubsub = subscriber.pubsub()
             
             # Subscribe to expiration events
@@ -285,11 +291,15 @@ class PresenceManager:
             
             # Also notify Node.js dashboard backend
             from tolo_backend.utils.async_http import fire_and_forget
-            url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
+            with self.app.app_context():
+                node_url = self.app.config['NODE_BACKEND_URL']
+                internal_key = self.app.config.get("INTERNAL_KEY", "tolo_internal_secret_2024")
+            
+            url = f"{node_url}/api/internal/driver-status-sync"
             fire_and_forget(url, {
                 "driver_id": driver_id,
                 "is_online": is_online
-            }, headers={"x-internal-key": current_app.config.get("INTERNAL_KEY", "tolo_internal_secret_2024")})
+            }, headers={"x-internal-key": internal_key})
             
         except Exception as e:
             logger.error("Error broadcasting status for driver %s: %s", driver_id, e)
@@ -310,11 +320,15 @@ class PresenceManager:
             
             # Also notify Node.js dashboard backend
             from tolo_backend.utils.async_http import fire_and_forget
-            url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability"
+            with self.app.app_context():
+                node_url = self.app.config['NODE_BACKEND_URL']
+                internal_key = self.app.config.get("INTERNAL_KEY", "tolo_internal_secret_2024")
+            
+            url = f"{node_url}/api/internal/sync-availability"
             fire_and_forget(url, {
                 "driver_id": driver_id,
                 "is_available": is_available
-            }, headers={"x-internal-key": current_app.config.get("INTERNAL_KEY", "tolo_internal_secret_2024")})
+            }, headers={"x-internal-key": internal_key})
             
         except Exception as e:
             logger.error("Error broadcasting availability for driver %s: %s", driver_id, e)
@@ -324,10 +338,10 @@ class PresenceManager:
 _presence_manager: Optional[PresenceManager] = None
 
 
-def init_presence_manager(redis_client, drivers_collection, socketio):
+def init_presence_manager(redis_client, drivers_collection, socketio, app):
     """Initialize the global presence manager"""
     global _presence_manager
-    _presence_manager = PresenceManager(redis_client, drivers_collection, socketio)
+    _presence_manager = PresenceManager(redis_client, drivers_collection, socketio, app)
     _presence_manager.start()
     return _presence_manager
 

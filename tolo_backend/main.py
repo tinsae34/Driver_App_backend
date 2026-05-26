@@ -43,7 +43,7 @@ def create_app():
     # Start PresenceManager (replaces old heartbeat monitor)
     from tolo_backend.services.presence import init_presence_manager
     from tolo_backend.extensions import redis_client, drivers_collection
-    socketio.start_background_task(lambda: init_presence_manager(redis_client, drivers_collection, socketio))
+    socketio.start_background_task(lambda: init_presence_manager(redis_client, drivers_collection, socketio, app))
     
     return app
 
