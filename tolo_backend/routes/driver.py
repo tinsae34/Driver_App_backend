@@ -108,14 +108,20 @@ def driver_stats(driver_mongo_id):
         now_local = get_forced_local_time()
         today_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
 
-        total = ordersCol.count_documents({"assigned_driver_id": driver_mongo_id})
+        try:
+            driver_oid = ObjectId(driver_mongo_id)
+            driver_query = {"$in": [driver_mongo_id, driver_oid]}
+        except Exception:
+            driver_query = driver_mongo_id
+
+        total = ordersCol.count_documents({"assigned_driver_id": driver_query})
         today = ordersCol.count_documents({
-            "assigned_driver_id": driver_mongo_id,
+            "assigned_driver_id": driver_query,
             "createdAt": {"$gte": today_start},
             "status": {"$in": ["delivered", "successful"]},
         })
         canceled = ordersCol.count_documents({
-            "assigned_driver_id": driver_mongo_id,
+            "assigned_driver_id": driver_query,
             "status": "canceled",
         })
 
@@ -190,7 +196,13 @@ def update_driver_balance(driver_mongo_id):
 @driver_bp.get("/<driver_mongo_id>/deliveries")
 @require_driver_auth
 def driver_deliveries(driver_mongo_id):
-    deliveries = list(ordersCol.find({"assigned_driver_id": driver_mongo_id}))
+    try:
+        driver_oid = ObjectId(driver_mongo_id)
+        driver_query = {"$in": [driver_mongo_id, driver_oid]}
+    except Exception:
+        driver_query = driver_mongo_id
+
+    deliveries = list(ordersCol.find({"assigned_driver_id": driver_query}))
     return jsonify({
         "success": True,
         "deliveries": [serialize_delivery(d) for d in deliveries]

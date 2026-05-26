@@ -81,7 +81,7 @@ def accept_order(order_id):
         }
 
         socketio.emit("order_status_updated", sync_data)
-        fire_and_forget(f"{current_app.config['NODE_BACKEND_URL']}/api/status-sync", sync_data)
+        fire_and_forget(f"{current_app.config['NODE_BACKEND_URL']}/api/internal/status-sync", sync_data)
 
         return jsonify({"success": True})
 
@@ -104,7 +104,7 @@ def pickup_order(order_id):
 
         sync_data = {"order_id": str(order_id), "status": "picked_up"}
         socketio.emit("order_status_updated", sync_data)
-        fire_and_forget(f"{current_app.config['NODE_BACKEND_URL']}/api/status-sync", sync_data)
+        fire_and_forget(f"{current_app.config['NODE_BACKEND_URL']}/api/internal/status-sync", sync_data)
 
         return jsonify({"success": True})
 
@@ -133,7 +133,7 @@ def complete_order(order_id):
         }
 
         socketio.emit("order_status_updated", sync_data)
-        fire_and_forget(f"{current_app.config['NODE_BACKEND_URL']}/api/status-sync", sync_data)
+        fire_and_forget(f"{current_app.config['NODE_BACKEND_URL']}/api/internal/status-sync", sync_data)
         deduct_commission(order)
 
         return jsonify({"success": True})
@@ -167,7 +167,7 @@ def reject_order(order_id):
         }
 
         socketio.emit("order_status_updated", sync_data)
-        fire_and_forget(f"{current_app.config['NODE_BACKEND_URL']}/api/status-sync", sync_data)
+        fire_and_forget(f"{current_app.config['NODE_BACKEND_URL']}/api/internal/status-sync", sync_data)
 
         return jsonify({"success": True})
 

@@ -23,14 +23,20 @@ def get_stats(driver_mongo_id):
     now_local = get_forced_local_time()
     today_start = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
 
-    total_deliveries = ordersCol.count_documents({"assigned_driver_id": driver_mongo_id})
+    try:
+        driver_oid = ObjectId(driver_mongo_id)
+        driver_query = {"$in": [driver_mongo_id, driver_oid]}
+    except Exception:
+        driver_query = driver_mongo_id
+
+    total_deliveries = ordersCol.count_documents({"assigned_driver_id": driver_query})
     today_deliveries = ordersCol.count_documents({
-        "assigned_driver_id": driver_mongo_id,
+        "assigned_driver_id": driver_query,
         "createdAt": {"$gte": today_start},
         "status": {"$in": ["delivered", "successful"]}
     })
     canceled_deliveries = ordersCol.count_documents({
-        "assigned_driver_id": driver_mongo_id,
+        "assigned_driver_id": driver_query,
         "status": "canceled"
     })
     
