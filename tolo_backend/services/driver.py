@@ -81,8 +81,8 @@ def monitor_heartbeats(redis_client, socketio):
     # Production-grade Heartbeat timeouts:
     # Android service sends updates every 5 seconds.
     # We poll every 15 seconds, marking drivers offline if they haven't responded for 20 seconds.
-    TIMEOUT_SECONDS = 20
-    CHECK_INTERVAL = 15
+    TIMEOUT_SECONDS = 8
+    CHECK_INTERVAL = 2
 
     while True:
         try:

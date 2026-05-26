@@ -2,6 +2,7 @@ from flask import Blueprint, request, jsonify
 from tolo_backend.utils.auth import require_internal_key
 from tolo_backend.extensions import socketio, drivers_collection
 from tolo_backend.services.internal import notify_driver_logic, notify_all_drivers_logic
+from tolo_backend.services.driver import update_status
 from datetime import datetime
 from bson.objectid import ObjectId
 import time
@@ -156,3 +157,21 @@ def internal_driver_location():
     except Exception as e:
         current_app.logger.error(f"❌ Error in /api/internal/driver-location: {e}", exc_info=True)
         return jsonify({"success": False, "message": "Internal Server Error"}), 500
+
+
+@internal_bp.post("/api/internal/driver-offline")
+@require_internal_key
+def internal_driver_offline():
+    data = request.json or {}
+    driver_id = data.get("driver_id")
+    if not driver_id:
+        return jsonify({"success": False, "message": "driver_id required"}), 400
+
+    d_oid = safe_object_id(driver_id)
+    query = {"_id": d_oid} if d_oid else {"id": str(driver_id).strip()}
+    driver = drivers_collection.find_one(query)
+    if not driver:
+        return jsonify({"success": False, "message": "Driver not found"}), 404
+
+    update_status(str(driver["_id"]), False)
+    return jsonify({"success": True})

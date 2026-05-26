@@ -1,7 +1,8 @@
 import json
 from datetime import datetime, timezone
 
-LOCATION_TTL_SECONDS = 10  # driver vanishes from map after 10s of no updates
+LOCATION_TTL_SECONDS = 10  # driver vanishes from map after no location updates
+PRESENCE_TTL_SECONDS = 15  # fallback presence TTL when socket disconnect is missed
 
 
 def build_location_payload(driver_id, lat, lng, accuracy=None):
@@ -24,9 +25,11 @@ def publish_location(redis_client, payload):
         serialized = json.dumps(payload)
 
         pipe = redis_client.pipeline()
-        # Snapshot with TTL — auto-expires stale drivers, no manual cleanup needed
+        # Snapshot with TTL — auto-expires stale driver positions from the map.
         pipe.hset("driver_locations", driver_id, serialized)
         pipe.set(f"driver_location_ttl:{driver_id}", "1", ex=LOCATION_TTL_SECONDS)
+        # Presence TTL is a backup offline signal when a disconnect event is missed.
+        pipe.set(f"driver_presence:{driver_id}", "1", ex=PRESENCE_TTL_SECONDS)
         # Stream for Node.js real-time pipeline
         pipe.xadd(
             "driver_location_stream",
@@ -44,17 +47,23 @@ def save_driver_location(redis_client, driver_id, lat, lng, accuracy=None):
     payload = build_location_payload(driver_id, lat, lng, accuracy)
     return publish_location(redis_client, payload)
 
-def mark_driver_offline(redis_client, driver_id):
-    """
-    Called on disconnect. Marks driver offline without immediately removing
-    their last known position — Node.js TTL watcher handles map removal.
-    """
+
+def refresh_driver_presence(redis_client, driver_id):
     if not redis_client:
         return
     try:
-        # Delete the TTL sentinel — Node.js expired-key listener removes from map
+        redis_client.set(f"driver_presence:{driver_id}", "1", ex=PRESENCE_TTL_SECONDS)
+    except Exception as e:
+        print(f"⚠️ Failed to refresh driver presence: {e}")
+
+
+def mark_driver_offline(redis_client, driver_id):
+    if not redis_client:
+        return
+    try:
+        redis_client.delete(f"driver_presence:{driver_id}")
         redis_client.delete(f"driver_location_ttl:{driver_id}")
-        print(f"🔴 Driver {driver_id} marked offline (TTL key removed)")
+        print(f"🔴 Driver {driver_id} marked offline (presence + location TTL removed)")
     except Exception as e:
         print(f"⚠️ Failed to mark driver offline: {e}")
 

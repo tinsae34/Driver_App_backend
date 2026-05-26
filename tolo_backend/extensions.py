@@ -169,8 +169,9 @@ def _init_socketio(app):
     kwargs = {
         "cors_allowed_origins": "*",
         "async_mode": "gevent",
-        "ping_timeout": 6,
-        "ping_interval": 5,
+        "ping_timeout": 5,
+        "ping_interval": 2,
+        "close_timeout": 5,
         "manage_session": False,
     }
 

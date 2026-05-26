@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 # Using Redis (not a module-level dict) ensures disconnect events work
 # correctly when gunicorn runs multiple workers.
 _SID_MAP_KEY = "sid_to_driver"
+_DRIVER_SIDS_KEY_PREFIX = "driver_sids:"
 
 # Gevent pool for parallel async work (FCM broadcast, etc.)
 _async_pool = Pool(50)
@@ -56,11 +57,17 @@ _LNG_RANGE = (-180.0, 180.0)
 
 _local_sid_map = {}
 
+def _driver_sids_key(driver_id: str) -> str:
+    return f"{_DRIVER_SIDS_KEY_PREFIX}{driver_id}"
+
+
 def _register_sid(sid: str, driver_id: str) -> None:
-    """Persist sid → driver_id mapping in Redis (TTL: 2 h safety net) and local fallback."""
+    """Persist sid → driver_id mapping and add the sid to the driver's active set."""
     if redis_client:
         try:
             redis_client.hset(_SID_MAP_KEY, sid, driver_id)
+            redis_client.sadd(_driver_sids_key(driver_id), sid)
+            redis_client.expire(_driver_sids_key(driver_id), 2 * 60 * 60)
         except Exception as e:
             logger.error("Failed to register sid in Redis: %s", e)
     _local_sid_map[sid] = driver_id
@@ -86,17 +93,34 @@ def _remove_sid(sid: str) -> Optional[str]:
             driver_id = redis_client.hget(_SID_MAP_KEY, sid)
             if driver_id:
                 redis_client.hdel(_SID_MAP_KEY, sid)
+                redis_client.srem(_driver_sids_key(driver_id), sid)
+                if redis_client.scard(_driver_sids_key(driver_id)) == 0:
+                    redis_client.delete(_driver_sids_key(driver_id))
         except Exception as e:
             logger.error("Failed to remove sid from Redis: %s", e)
     local_driver_id = _local_sid_map.pop(sid, None)
     return driver_id or local_driver_id
 
 
+def _has_active_sids(driver_id: str) -> bool:
+    if not redis_client:
+        return False
+    try:
+        return redis_client.scard(_driver_sids_key(driver_id)) > 0
+    except Exception as e:
+        logger.error("Failed to check active sids for driver %s: %s", driver_id, e)
+        return False
+
 
 def _refresh_heartbeat(driver_id: str) -> None:
     """Update the last-seen timestamp for a driver in Redis."""
     if redis_client:
         redis_client.hset("driver_heartbeats", str(driver_id), time.time())
+        try:
+            from tolo_backend.services.location import refresh_driver_presence
+            refresh_driver_presence(redis_client, driver_id)
+        except Exception as e:
+            logger.debug("Could not refresh presence TTL on heartbeat: %s", e)
 
 
 def _validate_coordinates(lat, lng) -> tuple[Optional[float], Optional[float]]:
@@ -202,7 +226,7 @@ def handle_driver_online(data):
     from tolo_backend.services.driver import update_status
     update_status(driver_id, True)
     
-    # Register sid if not registered
+    # Register sid if not registered and refresh presence TTL
     _register_sid(request.sid, driver_id)
     _refresh_heartbeat(driver_id)
     logger.info("driver_online received for driver %s (sid=%s)", driver_id, request.sid)
@@ -300,31 +324,34 @@ def handle_disconnect():
     """
     driver_id = _remove_sid(request.sid)
     if driver_id:
-        # 1. Mark offline in Redis (TTL cleanup)
-        mark_driver_offline(redis_client, driver_id)
+        if not _has_active_sids(driver_id):
+            # 1. Mark offline in Redis (TTL cleanup)
+            mark_driver_offline(redis_client, driver_id)
 
-        # 2. Mark offline in MongoDB
-        try:
-            from datetime import datetime
-            drivers_collection.update_one(
-                {"_id": ObjectId(driver_id)},
-                {"$set": {"is_online": False, "last_seen": datetime.utcnow()}}
-            )
-        except Exception as e:
-            logger.error("Failed to update driver %s status in MongoDB: %s", driver_id, e)
+            # 2. Mark offline in MongoDB
+            try:
+                from datetime import datetime
+                drivers_collection.update_one(
+                    {"_id": ObjectId(driver_id)},
+                    {"$set": {"is_online": False, "last_seen": datetime.utcnow()}}
+                )
+            except Exception as e:
+                logger.error("Failed to update driver %s status in MongoDB: %s", driver_id, e)
 
-        # 3. Notify Node.js Dashboard
-        try:
-            url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
-            internal_key = current_app.config.get("INTERNAL_KEY", "tolo_internal_secret_2024")
-            fire_and_forget(url, {
-                "driver_id": driver_id,
-                "is_online": False
-            }, headers={"x-internal-key": internal_key})
-        except Exception:
-            logger.exception("Failed to sync disconnect for driver %s with Node.js", driver_id)
+            # 3. Notify Node.js Dashboard
+            try:
+                url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
+                internal_key = current_app.config.get("INTERNAL_KEY", "tolo_internal_secret_2024")
+                fire_and_forget(url, {
+                    "driver_id": driver_id,
+                    "is_online": False
+                }, headers={"x-internal-key": internal_key})
+            except Exception:
+                logger.exception("Failed to sync disconnect for driver %s with Node.js", driver_id)
 
-        logger.info("Driver %s disconnected and marked offline (sid=%s)", driver_id, request.sid)
+            logger.info("Driver %s disconnected and marked offline (sid=%s)", driver_id, request.sid)
+        else:
+            logger.info("Driver %s disconnected from sid=%s but remains online via other active socket(s)", driver_id, request.sid)
     else:
         logger.debug("disconnect for sid=%s with no known driver mapping", request.sid)
 
