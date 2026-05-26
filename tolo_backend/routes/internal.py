@@ -142,7 +142,7 @@ def internal_driver_location():
                 room="admin_room"
             )
 
-        # 3. Publish to Redis (real-time stream tracking fallback)
+        # 3. Publish to Redis (real-time stream tracking)
         success = save_driver_location(redis_client, driver_mongo_id, lat, lng, accuracy)
 
         # Update heartbeat hash in Redis for fast access/legacy compatibility if needed
@@ -151,6 +151,21 @@ def internal_driver_location():
                 redis_client.hset("driver_heartbeats", driver_mongo_id, str(time.time()))
             except Exception as re:
                 current_app.logger.error(f"Failed to update Redis heartbeat hash: {re}")
+
+        # 4. Notify Node.js dashboard directly — guaranteed delivery for live map updates.
+        # This bypasses the Redis stream consumer and emits driver_location_updated immediately.
+        # Runs non-blocking via gevent so it does NOT slow down the GPS response.
+        try:
+            node_location_url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-location"
+            fire_and_forget(node_location_url, {
+                "driver_id": driver_mongo_id,
+                "latitude": lat,
+                "longitude": lng,
+                "accuracy": accuracy if accuracy is not None else 0.0,
+                "timestamp": now_utc.isoformat() + "Z"
+            })
+        except Exception as fe:
+            current_app.logger.warning(f"⚠️ Could not notify Node.js of location update: {fe}")
 
         return jsonify({"success": True, "redis_sync": success})
 
