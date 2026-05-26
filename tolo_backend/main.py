@@ -40,10 +40,10 @@ def create_app():
         app.logger.error(f"Unhandled Exception: {e}")
         return {"success": False, "message": "Internal Server Error", "error": str(e)}, 500
     
-    # Start PresenceManager (replaces old heartbeat monitor)
-    from tolo_backend.services.presence import init_presence_manager
-    from tolo_backend.extensions import redis_client, drivers_collection
-    socketio.start_background_task(lambda: init_presence_manager(redis_client, drivers_collection, socketio, app))
+    # Start Background Monitor for Stale Drivers
+    from tolo_backend.services.driver import monitor_heartbeats
+    from tolo_backend.extensions import redis_client
+    socketio.start_background_task(monitor_heartbeats, app, redis_client, socketio)
     
     return app
 

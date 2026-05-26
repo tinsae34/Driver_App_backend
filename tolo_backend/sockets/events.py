@@ -218,19 +218,15 @@ def handle_join_admin_room():
 def handle_driver_online(data):
     """
     Called when driver app explicitly goes online.
-    Uses PresenceManager to handle online transition.
     """
     driver_id = data.get("driverId") or data.get("driver_id")
     if not driver_id:
         return
+        
+    from tolo_backend.services.driver import update_status
+    update_status(driver_id, True)
     
-    from tolo_backend.services.presence import get_presence_manager
-    presence_manager = get_presence_manager()
-    
-    if presence_manager:
-        presence_manager.set_driver_online(driver_id)
-    
-    # Register sid and refresh presence TTL
+    # Register sid if not registered and refresh presence TTL
     _register_sid(request.sid, driver_id)
     _refresh_heartbeat(driver_id)
     logger.info("driver_online received for driver %s (sid=%s)", driver_id, request.sid)
@@ -241,7 +237,11 @@ def handle_driver_online(data):
 def handle_heartbeat(data):
     """
     Lightweight keepalive from the driver app.
-    Uses PresenceManager to refresh heartbeat.
+    
+    NEW BEHAVIOR (with PresenceManager):
+    - Only refreshes Redis heartbeat timestamp
+    - Does NOT update MongoDB directly
+    - PresenceManager handles MongoDB updates in batches
     """
     driver_id = _resolve_sid(request.sid)
     if not driver_id:
@@ -255,15 +255,11 @@ def handle_heartbeat(data):
         else:
             return
 
-    # Use PresenceManager to refresh heartbeat
-    from tolo_backend.services.presence import get_presence_manager
-    presence_manager = get_presence_manager()
+    # Only refresh Redis heartbeat - PresenceManager handles MongoDB
+    _refresh_heartbeat(driver_id)
     
-    if presence_manager:
-        presence_manager.refresh_heartbeat(driver_id)
-    else:
-        # Fallback to old method if PresenceManager not available
-        _refresh_heartbeat(driver_id)
+    # DO NOT update MongoDB here - PresenceManager owns driver status
+    # MongoDB updates are batched by PresenceManager
 
 
 @socketio.on("update_location")
@@ -317,22 +313,33 @@ from bson.objectid import ObjectId
 def handle_disconnect():
     """
     Driver socket disconnected.
-    Uses PresenceManager to handle offline transition.
+    
+    NEW BEHAVIOR (with PresenceManager):
+    - Only notifies Node.js PresenceManager
+    - Does NOT update MongoDB directly
+    - PresenceManager will mark driver offline after Redis TTL expires (90s)
     """
     driver_id = _remove_sid(request.sid)
     if driver_id:
         if not _has_active_sids(driver_id):
-            # Use PresenceManager to handle offline transition
-            from tolo_backend.services.presence import get_presence_manager
-            presence_manager = get_presence_manager()
-            
-            if presence_manager:
-                presence_manager.set_driver_offline(driver_id)
-            else:
-                # Fallback: mark offline in Redis
-                mark_driver_offline(redis_client, driver_id)
-            
-            logger.info("Driver %s disconnected, PresenceManager will handle offline (sid=%s)", driver_id, request.sid)
+            # 1. Mark offline in Redis (TTL cleanup)
+            mark_driver_offline(redis_client, driver_id)
+
+            # 2. DO NOT update MongoDB here - let PresenceManager handle it
+            # MongoDB updates are batched by PresenceManager after TTL expiration
+
+            # 3. Notify Node.js PresenceManager to handle offline transition
+            try:
+                url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
+                internal_key = current_app.config.get("INTERNAL_KEY", "tolo_internal_secret_2024")
+                fire_and_forget(url, {
+                    "driver_id": driver_id,
+                    "is_online": False
+                }, headers={"x-internal-key": internal_key})
+            except Exception:
+                logger.exception("Failed to sync disconnect for driver %s with Node.js", driver_id)
+
+            logger.info("Driver %s disconnected, notified PresenceManager (sid=%s)", driver_id, request.sid)
         else:
             logger.info("Driver %s disconnected from sid=%s but remains online via other active socket(s)", driver_id, request.sid)
     else:
