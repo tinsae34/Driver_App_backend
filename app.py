@@ -79,7 +79,7 @@ if REDIS_URL and redis_client:
 
 socketio = SocketIO(app, **socketio_kwargs)
 
-client = MongoClient(MONGO_URI, maxPoolSize=50, serverSelectionTimeoutMS=5000)
+client = MongoClient(MONGO_URI, maxPoolSize=200, serverSelectionTimeoutMS=5000)
 
 db_orders = client["tolo_delivery"]
 ordersCol = db_orders["deliveries"]

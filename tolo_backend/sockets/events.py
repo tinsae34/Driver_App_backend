@@ -237,14 +237,15 @@ def handle_driver_online(data):
 def handle_heartbeat(data):
     """
     Lightweight keepalive from the driver app.
-    Relies on the sid→driver mapping set during join_driver rather than
-    trusting the driver_id sent in the payload.
+    
+    NEW BEHAVIOR (with PresenceManager):
+    - Only refreshes Redis heartbeat timestamp
+    - Does NOT update MongoDB directly
+    - PresenceManager handles MongoDB updates in batches
     """
     driver_id = _resolve_sid(request.sid)
     if not driver_id:
         # Fallback: accept payload driver_id but do not register a new mapping.
-        # A missing mapping usually means the worker restarted; the driver should
-        # reconnect and re-authenticate via join_driver.
         driver_id = data.get("driver_id") or data.get("driverId")
         if driver_id:
             logger.debug(
@@ -254,19 +255,11 @@ def handle_heartbeat(data):
         else:
             return
 
+    # Only refresh Redis heartbeat - PresenceManager handles MongoDB
     _refresh_heartbeat(driver_id)
-
-    # Sync heartbeat timestamp to MongoDB so the Node.js scheduler can see activity
-    try:
-        from tolo_backend.extensions import drivers_collection
-        from bson.objectid import ObjectId
-        from datetime import datetime
-        drivers_collection.update_one(
-            {"_id": ObjectId(driver_id)},
-            {"$set": {"last_seen": datetime.utcnow(), "last_heartbeat": datetime.utcnow()}}
-        )
-    except Exception as e:
-        logger.error("Failed to update heartbeat in MongoDB: %s", e)
+    
+    # DO NOT update MongoDB here - PresenceManager owns driver status
+    # MongoDB updates are batched by PresenceManager
 
 
 @socketio.on("update_location")
@@ -320,7 +313,11 @@ from bson.objectid import ObjectId
 def handle_disconnect():
     """
     Driver socket disconnected.
-    Marks the driver offline in Redis, MongoDB, and notifies the Node.js dashboard.
+    
+    NEW BEHAVIOR (with PresenceManager):
+    - Only notifies Node.js PresenceManager
+    - Does NOT update MongoDB directly
+    - PresenceManager will mark driver offline after Redis TTL expires (90s)
     """
     driver_id = _remove_sid(request.sid)
     if driver_id:
@@ -328,17 +325,10 @@ def handle_disconnect():
             # 1. Mark offline in Redis (TTL cleanup)
             mark_driver_offline(redis_client, driver_id)
 
-            # 2. Mark offline in MongoDB
-            try:
-                from datetime import datetime
-                drivers_collection.update_one(
-                    {"_id": ObjectId(driver_id)},
-                    {"$set": {"is_online": False, "last_seen": datetime.utcnow()}}
-                )
-            except Exception as e:
-                logger.error("Failed to update driver %s status in MongoDB: %s", driver_id, e)
+            # 2. DO NOT update MongoDB here - let PresenceManager handle it
+            # MongoDB updates are batched by PresenceManager after TTL expiration
 
-            # 3. Notify Node.js Dashboard
+            # 3. Notify Node.js PresenceManager to handle offline transition
             try:
                 url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
                 internal_key = current_app.config.get("INTERNAL_KEY", "tolo_internal_secret_2024")
@@ -349,7 +339,7 @@ def handle_disconnect():
             except Exception:
                 logger.exception("Failed to sync disconnect for driver %s with Node.js", driver_id)
 
-            logger.info("Driver %s disconnected and marked offline (sid=%s)", driver_id, request.sid)
+            logger.info("Driver %s disconnected, notified PresenceManager (sid=%s)", driver_id, request.sid)
         else:
             logger.info("Driver %s disconnected from sid=%s but remains online via other active socket(s)", driver_id, request.sid)
     else:
