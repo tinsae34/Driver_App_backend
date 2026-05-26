@@ -31,4 +31,4 @@ USER appuser
 EXPOSE 8080
 
 # Command to run the application using Gunicorn and Gevent
-CMD ["gunicorn", "-c", "gunicorn.config.py", "app:app"]
+CMD ["gunicorn", "-c", "gunicorn.config.py", "main:app"]
