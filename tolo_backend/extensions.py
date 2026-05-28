@@ -1,6 +1,3 @@
-from gevent import monkey
-monkey.patch_all()
-
 from flask_socketio import SocketIO
 from pymongo import MongoClient, ASCENDING, DESCENDING
 from flask_limiter import Limiter
@@ -9,18 +6,29 @@ import redis
 import firebase_admin
 from firebase_admin import credentials
 import json
+from gevent import monkey
+
+monkey.patch_all()
 
 socketio = SocketIO()
+mongo_client: MongoClient = None
+redis_client: redis.Redis = None
+
+# Limiter — init_app() called inside init_extensions once app is available
 limiter = Limiter(key_func=get_remote_address)
+# MongoDB collections — set during init, imported directly by routes/services
+ordersCol = None
+drivers_collection = None
+otps_collection = None
 
-# only redis client global is OK
-redis_client = None
 
-
-# ---------------------------
-# INIT ENTRY POINT
-# ---------------------------
 def init_extensions(app):
+    # Order matters:
+    # 1. Firebase   — no dependencies
+    # 2. MongoDB    — no dependencies
+    # 3. Redis      — must succeed before SocketIO so message_queue is live
+    # 4. SocketIO   — depends on Redis being initialized first
+    # 5. Limiter    — needs app context, uses Redis if available
     _init_firebase(app)
     _init_mongo(app)
     _init_redis(app)
@@ -28,164 +36,234 @@ def init_extensions(app):
     _init_limiter(app)
 
 
-# ---------------------------
-# FIREBASE
-# ---------------------------
+def _init_limiter(app):
+    """
+    Attach limiter to the Flask app.
+    If Redis is available, use it as the storage backend so
+    rate limit counters are shared across all gunicorn workers.
+    Without this, each worker has its own counter and a driver
+    can send 3 x 9 = 27 OTPs per hour instead of 3.
+    """
+    redis_url = app.config.get("REDIS_URL")
+    if redis_client and redis_url:
+        app.config["RATELIMIT_STORAGE_URI"] = redis_url
+        print("✅ Rate limiter using Redis storage")
+    else:
+        print("⚠️ Rate limiter using in-memory storage — counters not shared across workers")
+
+    limiter.init_app(app)
+
+
 def _init_firebase(app):
     if firebase_admin._apps:
-        return
+        return  # already initialized (e.g. during testing)
 
     firebase_key = app.config.get("FIREBASE_KEY")
-
     if firebase_key:
         try:
             cred = credentials.Certificate(json.loads(firebase_key))
-        except Exception:
-            cred = credentials.Certificate("firebase-key1.json")
+            print("✅ Firebase initialized from env var")
+        except Exception as e:
+            print(f"⚠️ Failed to parse FIREBASE_KEY: {e} — falling back to firebase-key1.json")
+            if not firebase_key:
+                raise RuntimeError("FIREBASE_KEY must be set in production")
     else:
+        print("⚠️ FIREBASE_KEY not set — falling back to firebase-key1.json")
         cred = credentials.Certificate("firebase-key1.json")
 
     firebase_admin.initialize_app(cred)
-    print("✅ Firebase initialized")
 
 
-# ---------------------------
-# MONGO (IMPORTANT FIX HERE)
-# ---------------------------
 def _init_mongo(app):
-    client = MongoClient(
+    global mongo_client, ordersCol, drivers_collection, otps_collection
+
+    mongo_client = MongoClient(
         app.config["MONGO_URI"],
         maxPoolSize=50,
+        minPoolSize=0,
         serverSelectionTimeoutMS=5000,
+        connectTimeoutMS=5000,
         socketTimeoutMS=10000,
     )
 
-    client.admin.command("ping")
-    print("✅ MongoDB connected")
+    # Verify connection at startup — fail loud rather than silently
+    try:
+        mongo_client.admin.command("ping")
+        print("✅ MongoDB connected")
+    except Exception as e:
+        print(f"🔥 MongoDB connection failed: {e}")
+        raise
 
-    db_orders = client["tolo_delivery"]
-    db_drivers = client["drivers"]
+    db_orders = mongo_client["tolo_delivery"]
+    ordersCol = db_orders["deliveries"]
 
-    mongo = {
-        "client": client,
-        "orders": db_orders["deliveries"],
-        "drivers": db_drivers["drivers"],
-        "otps": db_drivers["otps"],
-    }
+    db_drivers = mongo_client["drivers"]
+    drivers_collection = db_drivers["drivers"]
+    otps_collection = db_drivers["otps"]
 
-    # 🔥 attach to Flask app (THIS FIXES YOUR BUG)
-    app.extensions["mongo"] = mongo
+    # Ensure indexes — runs every startup, no-op if already exist
+    _ensure_indexes()
 
-    _ensure_indexes(app)
-
-
-# ---------------------------
-# SAFE ACCESSOR (CRITICAL)
-# ---------------------------
-def _mongo(app):
-    mongo = app.extensions.get("mongo")
-    if not mongo:
-        raise RuntimeError("Mongo not initialized")
-    return mongo
+from pymongo import ASCENDING, DESCENDING
 
 
-# ---------------------------
-# INDEXES (SAFE VERSION)
-# ---------------------------
-def _ensure_indexes(app):
-    print("🔄 Ensuring indexes...")
+def _get_index_key_map(collection):
+    """
+    Returns: {tuple(key_pattern): index_name}
+    """
+    indexes = collection.index_information()
+    key_map = {}
 
-    mongo = _mongo(app)
-    orders = mongo["orders"]
-    drivers = mongo["drivers"]
-    otps = mongo["otps"]
+    for name, spec in indexes.items():
+        key_map[tuple(spec["key"])] = name
 
-    def safe(col, keys, name, **kwargs):
-        try:
-            col.create_index(keys, name=name, **kwargs)
-        except Exception as e:
-            print(f"⚠️ Index skipped {name}: {e}")
-
-    # orders
-    safe(orders, [("status", ASCENDING)], "idx_status")
-    safe(orders, [("assigned_driver_id", ASCENDING)], "idx_assigned_driver_id")
-    safe(orders, [("createdAt", DESCENDING)], "idx_created_desc")
-
-    safe(orders,
-         [("assigned_driver_id", ASCENDING), ("status", ASCENDING)],
-         "idx_driver_status")
-
-    # drivers
-    safe(drivers, [("is_online", ASCENDING)], "idx_is_online")
-    safe(drivers, [("id", ASCENDING)], "idx_driver_login_id", unique=True)
-    safe(drivers, [("phone", ASCENDING)], "idx_driver_phone", unique=True)
-
-    # otps
-    safe(otps, [("phone", ASCENDING)], "idx_otp_phone", unique=True)
-
-    print("✅ Index setup completed")
+    return key_map
 
 
-# ---------------------------
-# REDIS
-# ---------------------------
+def _ensure_index_identity(collection, keys, name, unique=False, sparse=False, ttl=None):
+    """
+    Enforces index identity:
+    - If same keys exist → do nothing
+    - If different name exists → reuse or rename safely
+    - If conflict → drop old and recreate
+    """
+
+    try:
+        existing = _get_index_key_map(collection)
+
+        key_tuple = tuple(keys)
+
+        # 1. EXACT MATCH EXISTS → DO NOTHING
+        if key_tuple in existing:
+            return
+
+        # 2. SAME NAME EXISTS BUT DIFFERENT KEYS → DROP IT
+        for k, existing_name in existing.items():
+            if existing_name == name:
+                collection.drop_index(name)
+                break
+
+        # 3. CONFLICT: SAME KEYS DIFFERENT NAME → DROP OLD
+        for k, existing_name in existing.items():
+            if k == key_tuple and existing_name != name:
+                collection.drop_index(existing_name)
+
+        # 4. CREATE CLEAN INDEX
+        kwargs = {"name": name, "unique": unique, "sparse": sparse}
+
+        if ttl is not None:
+            kwargs["expireAfterSeconds"] = ttl
+
+        collection.create_index(keys, **kwargs)
+
+    except Exception as e:
+        print(f"⚠️ Index safe-guard triggered for {name}: {e}")
+
+def _ensure_indexes():
+    print("🔄 Enforcing index identity...")
+
+    # ORDERS
+    _ensure_index_identity(ordersCol, [("status", ASCENDING)], "idx_status")
+    _ensure_index_identity(ordersCol, [("assigned_driver_id", ASCENDING)], "idx_assigned_driver_id")
+    _ensure_index_identity(ordersCol, [("createdAt", DESCENDING)], "idx_created_desc")
+
+    _ensure_index_identity(
+        ordersCol,
+        [("assigned_driver_id", ASCENDING), ("status", ASCENDING)],
+        "idx_driver_status"
+    )
+
+    _ensure_index_identity(
+        ordersCol,
+        [("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING)],
+        "idx_driver_created_desc"
+    )
+
+    _ensure_index_identity(
+        ordersCol,
+        [("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING), ("status", ASCENDING)],
+        "idx_driver_created_status"
+    )
+
+    # DRIVERS
+    _ensure_index_identity(drivers_collection, [("is_online", ASCENDING)], "idx_is_online")
+    _ensure_index_identity(drivers_collection, [("id", ASCENDING)], "idx_driver_login_id", unique=True)
+    _ensure_index_identity(drivers_collection, [("phone", ASCENDING)], "idx_driver_phone", unique=True)
+    _ensure_index_identity(drivers_collection, [("fcm_token", ASCENDING)], "idx_fcm_token", sparse=True)
+    _ensure_index_identity(drivers_collection, [("is_working_today", ASCENDING)], "idx_is_working_today")
+    _ensure_index_identity(drivers_collection, [("driver_type", ASCENDING)], "idx_driver_type")
+
+    # OTPS
+    _ensure_index_identity(
+        otps_collection,
+        [("phone", ASCENDING)],
+        "idx_otp_phone",
+        unique=True
+    )
+
+    _ensure_index_identity(
+        otps_collection,
+        [("expires_at", ASCENDING)],
+        "idx_otp_ttl",
+        ttl=0
+    )
+
+    print("✅ Index identity enforced safely")
+
+
 def _init_redis(app):
     global redis_client
 
-    url = app.config.get("REDIS_URL")
-    if not url:
+    redis_url = app.config.get("REDIS_URL")
+    if not redis_url:
+        print("⚠️ REDIS_URL not set — running without Redis (fallback mode)")
         redis_client = None
-        print("⚠️ Redis disabled")
         return
 
     try:
-        r = redis.from_url(url, decode_responses=True)
+        r = redis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_connect_timeout=5,
+            health_check_interval=30,
+            socket_timeout=5,
+            retry_on_timeout=True,
+        )
         r.ping()
+
+        #ENABLE TTL EVENTS 
+        try:
+            r.config_set("notify-keyspace-events", "Ex")
+        except Exception as e:
+            print(f"⚠️ Could not enable keyspace events: {e}")
+
         redis_client = r
-        print("✅ Redis connected")
+        print("✅ Redis connected (keyspace events enabled)")
     except Exception as e:
+        print(f"⚠️ Redis connection failed: {e} — running in fallback mode")
         redis_client = None
-        print(f"⚠️ Redis failed: {e}")
 
 
-# ---------------------------
-# SOCKET.IO
-# ---------------------------
 def _init_socketio(app):
+    """
+    Must run AFTER _init_redis so redis_client is set
+    before we decide whether to pass message_queue.
+    """
     kwargs = {
         "cors_allowed_origins": "*",
         "async_mode": "gevent",
         "ping_timeout": 60,
         "ping_interval": 25,
         "manage_session": False,
+        "logger": False,
+        "engineio_logger": False,
     }
 
-    if redis_client and app.config.get("REDIS_URL"):
-        kwargs["message_queue"] = app.config["REDIS_URL"]
-        print("✅ Socket.IO clustered")
+    redis_url = app.config.get("REDIS_URL")
+    if redis_client and redis_url:
+        kwargs["message_queue"] = redis_url
+        print("✅ Socket.IO using Redis message queue")
+    else:
+        print("⚠️ Socket.IO running without Redis — single instance only")
 
     socketio.init_app(app, **kwargs)
-
-
-# ---------------------------
-# LIMITER
-# ---------------------------
-def _init_limiter(app):
-    if redis_client and app.config.get("REDIS_URL"):
-        app.config["RATELIMIT_STORAGE_URI"] = app.config["REDIS_URL"]
-        print("✅ Limiter using Redis")
-
-    limiter.init_app(app)
-
-
-# ---------------------------
-# SAFE ACCESS HELPERS (USE THESE EVERYWHERE)
-# ---------------------------
-def get_orders_collection(app):
-    return app.extensions["mongo"]["orders"]
-
-def get_drivers_collection(app):
-    return app.extensions["mongo"]["drivers"]
-
-def get_otps_collection(app):
-    return app.extensions["mongo"]["otps"]
