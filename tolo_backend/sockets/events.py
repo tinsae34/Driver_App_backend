@@ -1,18 +1,3 @@
-"""
-socket_handlers.py
-------------------
-Flask-SocketIO event handlers for driver location tracking, heartbeats,
-and admin room management.
-
-Key improvements over v1:
-- _sid_to_driver moved to Redis  → works correctly across multiple gunicorn workers
-- driver_id authenticated via token on join, not trusted from every payload
-- lat/lng validated before processing
-- Structured logging via logging module instead of raw print()
-- gevent.pool available for future parallel work
-- All Redis calls guarded so the app degrades gracefully without Redis
-"""
-
 import logging
 import time
 import uuid

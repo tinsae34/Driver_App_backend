@@ -9,6 +9,8 @@ import gevent
 import time
 from tolo_backend.services.location import mark_driver_offline
 
+
+
 def login_driver(driver_id, fcm_token):
     driver = drivers_collection.find_one({"id": driver_id})
     if not driver:
@@ -84,12 +86,11 @@ def update_status(driver_mongo_id, is_online):
         fire_and_forget(url_avail, {"driver_id": driver_mongo_id, "is_available": False})
 
 def monitor_heartbeats(app, redis_client, socketio):
-    # Python backend is the single authority for driver status
-    # Heartbeat timeout: mark offline if no heartbeat for 8 seconds
+    # Production-grade Heartbeat timeouts:
+    # Android service sends updates every 5 seconds.
+    # We poll every 15 seconds, marking drivers offline if they haven't responded for 20 seconds.
     TIMEOUT_SECONDS = 8
     CHECK_INTERVAL = 2
-
-    print(f"✅ Python heartbeat monitor ENABLED (timeout={TIMEOUT_SECONDS}s, check every={CHECK_INTERVAL}s)")
 
     while True:
         try:

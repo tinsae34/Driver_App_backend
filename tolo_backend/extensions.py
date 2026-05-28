@@ -1,3 +1,7 @@
+from gevent import monkey
+
+monkey.patch_all()
+
 from flask_socketio import SocketIO
 from pymongo import MongoClient, ASCENDING, DESCENDING
 from flask_limiter import Limiter
@@ -6,60 +10,18 @@ import redis
 import firebase_admin
 from firebase_admin import credentials
 import json
-
-class CollectionProxy:
-    def __init__(self, target_name):
-        self._target_name = target_name
-
-    @property
-    def _collection(self):
-        val = globals()[self._target_name]
-        if val is None:
-            raise RuntimeError(f"MongoDB collection {self._target_name} not initialized yet")
-        return val
-
-    def __getattr__(self, name):
-        return getattr(self._collection, name)
-
-    def __getitem__(self, item):
-        return self._collection[item]
-
-    def __bool__(self):
-        return globals()[self._target_name] is not None
-
-
-class RedisProxy:
-    @property
-    def _client(self):
-        val = globals()["_redis_client"]
-        if val is None:
-            raise RuntimeError("Redis client not initialized yet")
-        return val
-
-    def __getattr__(self, name):
-        return getattr(self._client, name)
-
-    def __bool__(self):
-        return globals()["_redis_client"] is not None
-
+import atexit
 
 socketio = SocketIO()
 mongo_client: MongoClient = None
-
-# Backing internal variables (initially None, bound by init methods)
-_redis_client = None
-_ordersCol = None
-_drivers_collection = None
-_otps_collection = None
-
-# Public proxies — imported statically by other modules
-redis_client = RedisProxy()
-ordersCol = CollectionProxy("_ordersCol")
-drivers_collection = CollectionProxy("_drivers_collection")
-otps_collection = CollectionProxy("_otps_collection")
+redis_client: redis.Redis = None
 
 # Limiter — init_app() called inside init_extensions once app is available
 limiter = Limiter(key_func=get_remote_address)
+# MongoDB collections — set during init, imported directly by routes/services
+ordersCol = None
+drivers_collection = None
+otps_collection = None
 
 
 def init_extensions(app):
@@ -115,15 +77,16 @@ def _init_firebase(app):
 
 
 def _init_mongo(app):
-    global mongo_client, _ordersCol, _drivers_collection, _otps_collection
+    global mongo_client, ordersCol, drivers_collection, otps_collection
 
     mongo_client = MongoClient(
         app.config["MONGO_URI"],
-        maxPoolSize=100,
-        minPoolSize=10,
+        maxPoolSize=50,
+        minPoolSize=0,
         serverSelectionTimeoutMS=5000,
         connectTimeoutMS=5000,
         socketTimeoutMS=10000,
+        retryWrites=True,
     )
 
     # Verify connection at startup — fail loud rather than silently
@@ -135,58 +98,51 @@ def _init_mongo(app):
         raise
 
     db_orders = mongo_client["tolo_delivery"]
-    _ordersCol = db_orders["deliveries"]
+    ordersCol = db_orders["deliveries"]
 
     db_drivers = mongo_client["drivers"]
-    _drivers_collection = db_drivers["drivers"]
-    _otps_collection = db_drivers["otps"]
+    drivers_collection = db_drivers["drivers"]
+    otps_collection = db_drivers["otps"]
 
     # Ensure indexes — runs every startup, no-op if already exist
     _ensure_indexes()
 
 
-def _safe_create_index(collection, keys, **kwargs):
-    try:
-        collection.create_index(keys, **kwargs)
-    except Exception as e:
-        # Catch index name conflicts or existing index with different options gracefully
-        print(f"⚠️ Skipped index creation for {keys} on {collection.name}: {e}")
-
 def _ensure_indexes():
     """
     Creates all indexes at startup. Safe to run repeatedly —
-    skips or logs conflicts rather than crashing the app.
+    MongoDB skips creation if the index already exists.
     """
     # ---------- orders / deliveries ----------
-    _safe_create_index(ordersCol, [("status", ASCENDING)], name="idx_status")
-    _safe_create_index(ordersCol, [("assigned_driver_id", ASCENDING)], name="idx_assigned_driver_id")
-    _safe_create_index(ordersCol, [("createdAt", DESCENDING)], name="idx_created_desc")
-    _safe_create_index(ordersCol, [("assigned_driver_id", ASCENDING), ("status", ASCENDING)], name="idx_driver_status")
-    _safe_create_index(ordersCol, [("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING)], name="idx_driver_created_desc")
-    _safe_create_index(ordersCol, [("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING), ("status", ASCENDING)], name="idx_driver_created_status")
+    ordersCol.create_index([("status", ASCENDING)], name="idx_status")
+    ordersCol.create_index([("assigned_driver_id", ASCENDING)], name="idx_assigned_driver_id")
+    ordersCol.create_index([("createdAt", DESCENDING)], name="idx_created_desc")
+    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("status", ASCENDING)], name="idx_driver_status")
+    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING)], name="idx_driver_created_desc")
+    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING), ("status", ASCENDING)], name="idx_driver_created_status")
 
     # ---------- drivers ----------
-    _safe_create_index(drivers_collection, [("is_online", ASCENDING)], name="idx_is_online")
-    _safe_create_index(drivers_collection, [("id", ASCENDING)], name="idx_driver_login_id", unique=True)
-    _safe_create_index(drivers_collection, [("phone", ASCENDING)], name="idx_driver_phone", unique=True)
-    _safe_create_index(drivers_collection, [("fcm_token", ASCENDING)], name="idx_fcm_token", sparse=True)
-    _safe_create_index(drivers_collection, [("is_working_today", ASCENDING)], name="idx_is_working_today")
-    _safe_create_index(drivers_collection, [("driver_type", ASCENDING)], name="idx_driver_type")
+    drivers_collection.create_index([("is_online", ASCENDING)], name="idx_is_online")
+    drivers_collection.create_index([("id", ASCENDING)], name="idx_driver_login_id", unique=True)
+    drivers_collection.create_index([("phone", ASCENDING)], name="idx_driver_phone", unique=True)
+    drivers_collection.create_index([("fcm_token", ASCENDING)], name="idx_fcm_token", sparse=True)
+    drivers_collection.create_index([("is_working_today", ASCENDING)], name="idx_is_working_today")
+    drivers_collection.create_index([("driver_type", ASCENDING)], name="idx_driver_type")
 
     # ---------- otps ----------
-    _safe_create_index(otps_collection, [("phone", ASCENDING)], name="idx_otp_phone", unique=True)
-    _safe_create_index(otps_collection, [("expires_at", ASCENDING)], name="idx_otp_ttl", expireAfterSeconds=0)
+    otps_collection.create_index([("phone", ASCENDING)], name="idx_otp_phone", unique=True)
+    otps_collection.create_index([("expires_at", ASCENDING)], name="idx_otp_ttl", expireAfterSeconds=0)
 
-    print("✅ MongoDB indexes check completed")
+    print("✅ MongoDB indexes ensured")
 
 
 def _init_redis(app):
-    global _redis_client
+    global redis_client
 
     redis_url = app.config.get("REDIS_URL")
     if not redis_url:
         print("⚠️ REDIS_URL not set — running without Redis (fallback mode)")
-        _redis_client = None
+        redis_client = None
         return
 
     try:
@@ -200,14 +156,19 @@ def _init_redis(app):
         )
         r.ping()
 
-        # 🔥 ENABLE TTL EVENTS (CRITICAL)
-        r.config_set("notify-keyspace-events", "Ex")
+        #ENABLE TTL EVENTS 
+        try:
+            r.config_set("notify-keyspace-events", "Ex")
+            print("✅ Redis keyspace notifications enabled")
+        except Exception as e:
+            print(f"⚠️ Could not enable keyspace events: {e}")
 
-        _redis_client = r
+      
+        redis_client = r
         print("✅ Redis connected (keyspace events enabled)")
     except Exception as e:
         print(f"⚠️ Redis connection failed: {e} — running in fallback mode")
-        _redis_client = None
+        redis_client = None
 
 
 def _init_socketio(app):
@@ -218,10 +179,11 @@ def _init_socketio(app):
     kwargs = {
         "cors_allowed_origins": "*",
         "async_mode": "gevent",
-        "ping_timeout": 5,
-        "ping_interval": 2,
-        "close_timeout": 5,
+        "ping_timeout": 60,
+        "ping_interval": 25,
         "manage_session": False,
+        "logger": False,
+        "engineio_logger": False,
     }
 
     redis_url = app.config.get("REDIS_URL")
@@ -232,3 +194,13 @@ def _init_socketio(app):
         print("⚠️ Socket.IO running without Redis — single instance only")
 
     socketio.init_app(app, **kwargs)
+
+@atexit.register
+def shutdown_extensions():
+    global mongo_client, redis_client
+    if mongo_client:
+        mongo_client.close()
+        print("✅ MongoDB connection closed")
+    if redis_client:
+        redis_client.close()
+        print("✅ Redis connection closed")
