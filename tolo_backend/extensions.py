@@ -79,8 +79,8 @@ def _init_mongo(app):
 
     mongo_client = MongoClient(
         app.config["MONGO_URI"],
-        maxPoolSize=50,
-        minPoolSize=0,
+        maxPoolSize=100,
+        minPoolSize=50,
         serverSelectionTimeoutMS=5000,
         connectTimeoutMS=5000,
         socketTimeoutMS=10000,
