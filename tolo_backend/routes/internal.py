@@ -117,6 +117,10 @@ def internal_driver_location():
         if not (-90.0 <= lat <= 90.0) or not (-180.0 <= lng <= 180.0):
             return jsonify({"success": False, "message": "Coordinates out of geographic range"}), 400
 
+        # Reject location pings with extremely poor accuracy (e.g. > 100 meters) to prevent marker jumping
+        if accuracy is not None and float(accuracy) > 100.0:
+            return jsonify({"success": True, "filtered": True, "message": "Discarded due to poor GPS accuracy"})
+
         # 2. Server-side per-driver throttle — max 1 full update per 5 seconds.
         #    Uses Redis SET NX so this is a single atomic O(1) operation, no DB involved.
         #    Stationary/slow-moving drivers still publish to the Redis stream so
