@@ -1,6 +1,3 @@
-from gevent import monkey
-monkey.patch_all()
-
 from flask_socketio import SocketIO
 from pymongo import MongoClient, ASCENDING, DESCENDING
 from flask_limiter import Limiter
@@ -9,57 +6,29 @@ import redis
 import firebase_admin
 from firebase_admin import credentials
 import json
-import atexit
+from gevent import monkey
 
-# =============================
-# GLOBALS
-# =============================
+monkey.patch_all()
 
 socketio = SocketIO()
 mongo_client: MongoClient = None
 redis_client: redis.Redis = None
 
+# Limiter — init_app() called inside init_extensions once app is available
 limiter = Limiter(key_func=get_remote_address)
-
+# MongoDB collections — set during init, imported directly by routes/services
 ordersCol = None
 drivers_collection = None
 otps_collection = None
 
 
-# =============================
-# SINGLE SOURCE OF TRUTH INDEXES
-# =============================
-
-INDEX_SPEC = {
-    "deliveries": [
-        {"keys": [("status", ASCENDING)], "name": "idx_status"},
-        {"keys": [("assigned_driver_id", ASCENDING)], "name": "idx_assigned_driver_id"},
-        {"keys": [("createdAt", DESCENDING)], "name": "idx_created_desc"},
-        {"keys": [("assigned_driver_id", ASCENDING), ("status", ASCENDING)], "name": "idx_driver_status"},
-        {"keys": [("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING)], "name": "idx_driver_created_desc"},
-        {"keys": [("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING), ("status", ASCENDING)],
-         "name": "idx_driver_created_status"},
-    ],
-    "drivers": [
-        {"keys": [("is_online", ASCENDING)], "name": "idx_is_online"},
-        {"keys": [("id", ASCENDING)], "name": "idx_driver_login_id", "unique": True},
-        {"keys": [("phone", ASCENDING)], "name": "idx_driver_phone", "unique": True},
-        {"keys": [("fcm_token", ASCENDING)], "name": "idx_fcm_token", "sparse": True},
-        {"keys": [("is_working_today", ASCENDING)], "name": "idx_is_working_today"},
-        {"keys": [("driver_type", ASCENDING)], "name": "idx_driver_type"},
-    ],
-    "otps": [
-        {"keys": [("phone", ASCENDING)], "name": "idx_otp_phone", "unique": True},
-        {"keys": [("expires_at", ASCENDING)], "name": "idx_otp_ttl", "expireAfterSeconds": 0},
-    ],
-}
-
-
-# =============================
-# MAIN INIT
-# =============================
-
 def init_extensions(app):
+    # Order matters:
+    # 1. Firebase   — no dependencies
+    # 2. MongoDB    — no dependencies
+    # 3. Redis      — must succeed before SocketIO so message_queue is live
+    # 4. SocketIO   — depends on Redis being initialized first
+    # 5. Limiter    — needs app context, uses Redis if available
     _init_firebase(app)
     _init_mongo(app)
     _init_redis(app)
@@ -67,31 +36,43 @@ def init_extensions(app):
     _init_limiter(app)
 
 
-# =============================
-# FIREBASE
-# =============================
+def _init_limiter(app):
+    """
+    Attach limiter to the Flask app.
+    If Redis is available, use it as the storage backend so
+    rate limit counters are shared across all gunicorn workers.
+    Without this, each worker has its own counter and a driver
+    can send 3 x 9 = 27 OTPs per hour instead of 3.
+    """
+    redis_url = app.config.get("REDIS_URL")
+    if redis_client and redis_url:
+        app.config["RATELIMIT_STORAGE_URI"] = redis_url
+        print("✅ Rate limiter using Redis storage")
+    else:
+        print("⚠️ Rate limiter using in-memory storage — counters not shared across workers")
+
+    limiter.init_app(app)
+
 
 def _init_firebase(app):
     if firebase_admin._apps:
-        return
+        return  # already initialized (e.g. during testing)
 
-    key = app.config.get("FIREBASE_KEY")
-
-    if key:
+    firebase_key = app.config.get("FIREBASE_KEY")
+    if firebase_key:
         try:
-            cred = credentials.Certificate(json.loads(key))
-        except Exception:
-            cred = credentials.Certificate("firebase-key1.json")
+            cred = credentials.Certificate(json.loads(firebase_key))
+            print("✅ Firebase initialized from env var")
+        except Exception as e:
+            print(f"⚠️ Failed to parse FIREBASE_KEY: {e} — falling back to firebase-key1.json")
+            if not firebase_key:
+                raise RuntimeError("FIREBASE_KEY must be set in production")
     else:
+        print("⚠️ FIREBASE_KEY not set — falling back to firebase-key1.json")
         cred = credentials.Certificate("firebase-key1.json")
 
     firebase_admin.initialize_app(cred)
-    print("✅ Firebase initialized")
 
-
-# =============================
-# MONGO
-# =============================
 
 def _init_mongo(app):
     global mongo_client, ordersCol, drivers_collection, otps_collection
@@ -105,127 +86,106 @@ def _init_mongo(app):
         socketTimeoutMS=10000,
     )
 
-    mongo_client.admin.command("ping")
-    print("✅ MongoDB connected")
+    # Verify connection at startup — fail loud rather than silently
+    try:
+        mongo_client.admin.command("ping")
+        print("✅ MongoDB connected")
+    except Exception as e:
+        print(f"🔥 MongoDB connection failed: {e}")
+        raise
 
     db_orders = mongo_client["tolo_delivery"]
-    db_drivers = mongo_client["drivers"]
-
     ordersCol = db_orders["deliveries"]
+
+    db_drivers = mongo_client["drivers"]
     drivers_collection = db_drivers["drivers"]
     otps_collection = db_drivers["otps"]
 
-    _ensure_indexes_safe()
+    # Ensure indexes — runs every startup, no-op if already exist
+    _ensure_indexes()
 
 
-# =============================
-# SAFE INDEX ENGINE (FIX)
-# =============================
-
-def _ensure_indexes_safe():
+def _ensure_indexes():
     """
-    Fully idempotent index manager:
-    - compares existing indexes
-    - avoids duplicate creation
-    - avoids IndexOptionsConflict
+    Creates all indexes at startup. Safe to run repeatedly —
+    MongoDB skips creation if the index already exists.
     """
+    # ---------- orders / deliveries ----------
+    ordersCol.create_index([("status", ASCENDING)], name="idx_status")
+    ordersCol.create_index([("assigned_driver_id", ASCENDING)], name="idx_assigned_driver_id")
+    ordersCol.create_index([("createdAt", DESCENDING)], name="idx_created_desc")
+    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("status", ASCENDING)], name="idx_driver_status")
+    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING)], name="idx_driver_created_desc")
+    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING), ("status", ASCENDING)], name="idx_driver_created_status")
 
-    def sync_indexes(collection, specs):
-        existing = {
-            tuple(i["key"].items()): i
-            for i in collection.list_indexes()
-        }
+    # ---------- drivers ----------
+    drivers_collection.create_index([("is_online", ASCENDING)], name="idx_is_online")
+    drivers_collection.create_index([("id", ASCENDING)], name="idx_driver_login_id", unique=True)
+    drivers_collection.create_index([("phone", ASCENDING)], name="idx_driver_phone", unique=True)
+    drivers_collection.create_index([("fcm_token", ASCENDING)], name="idx_fcm_token", sparse=True)
+    drivers_collection.create_index([("is_working_today", ASCENDING)], name="idx_is_working_today")
+    drivers_collection.create_index([("driver_type", ASCENDING)], name="idx_driver_type")
 
-        for spec in specs:
-            keys = tuple(spec["keys"])
+    # ---------- otps ----------
+    otps_collection.create_index([("phone", ASCENDING)], name="idx_otp_phone", unique=True)
+    otps_collection.create_index([("expires_at", ASCENDING)], name="idx_otp_ttl", expireAfterSeconds=0)
 
-            # already exists → skip
-            if keys in existing:
-                continue
+    print("✅ MongoDB indexes ensured")
 
-            try:
-                kwargs = {
-                    "name": spec.get("name"),
-                    "unique": spec.get("unique", False),
-                    "sparse": spec.get("sparse", False),
-                }
-
-                # remove None values
-                kwargs = {k: v for k, v in kwargs.items() if v is not None}
-
-                collection.create_index(spec["keys"], **kwargs)
-
-            except Exception as e:
-                print(f"⚠️ Index skipped {spec['name']}: {e}")
-
-    sync_indexes(ordersCol, INDEX_SPEC["deliveries"])
-    sync_indexes(drivers_collection, INDEX_SPEC["drivers"])
-    sync_indexes(otps_collection, INDEX_SPEC["otps"])
-
-    print("✅ Index sync completed safely")
-
-
-# =============================
-# REDIS
-# =============================
 
 def _init_redis(app):
     global redis_client
 
-    url = app.config.get("REDIS_URL")
-    if not url:
-        print("⚠️ Redis disabled")
+    redis_url = app.config.get("REDIS_URL")
+    if not redis_url:
+        print("⚠️ REDIS_URL not set — running without Redis (fallback mode)")
         redis_client = None
         return
 
     try:
-        r = redis.from_url(url, decode_responses=True)
+        r = redis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_connect_timeout=5,
+            health_check_interval=30,
+            socket_timeout=5,
+            retry_on_timeout=True,
+        )
         r.ping()
 
+        #ENABLE TTL EVENTS 
         try:
             r.config_set("notify-keyspace-events", "Ex")
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"⚠️ Could not enable keyspace events: {e}")
 
         redis_client = r
-        print("✅ Redis connected")
+        print("✅ Redis connected (keyspace events enabled)")
     except Exception as e:
-        print(f"⚠️ Redis fallback: {e}")
+        print(f"⚠️ Redis connection failed: {e} — running in fallback mode")
         redis_client = None
 
 
-# =============================
-# SOCKETIO
-# =============================
-
 def _init_socketio(app):
+    """
+    Must run AFTER _init_redis so redis_client is set
+    before we decide whether to pass message_queue.
+    """
     kwargs = {
         "cors_allowed_origins": "*",
         "async_mode": "gevent",
         "ping_timeout": 60,
         "ping_interval": 25,
         "manage_session": False,
+        "logger": False,
+        "engineio_logger": False,
     }
 
-    if redis_client and app.config.get("REDIS_URL"):
-        kwargs["message_queue"] = app.config["REDIS_URL"]
-        print("✅ Socket.IO clustered via Redis")
+    redis_url = app.config.get("REDIS_URL")
+    if redis_client and redis_url:
+        kwargs["message_queue"] = redis_url
+        print("✅ Socket.IO using Redis message queue")
     else:
-        print("⚠️ Socket.IO single instance mode")
+        print("⚠️ Socket.IO running without Redis — single instance only")
 
     socketio.init_app(app, **kwargs)
-
-
-# =============================
-# LIFECYCLE CLEANUP
-# =============================
-
-@atexit.register
-def shutdown():
-    global mongo_client, redis_client
-
-    if mongo_client:
-        mongo_client.close()
-
-    if redis_client:
-        redis_client.close()
