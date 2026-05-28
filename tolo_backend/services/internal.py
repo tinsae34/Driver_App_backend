@@ -1,6 +1,6 @@
 from bson.objectid import ObjectId
 from tolo_backend.extensions import drivers_collection, ordersCol, socketio
-from tolo_backend.utils.serializers import serialize_mongo
+from tolo_backend.utils.serializers import serialize_mongo, serialize_delivery
 from tolo_backend.services.fcm import send_fcm_push_safe
 import gevent
 
@@ -13,7 +13,7 @@ def notify_driver_logic(driver_id, delivery_id):
     if not delivery:
         return False, "Order not found"
 
-    cleaned_delivery = serialize_mongo(delivery)
+    cleaned_delivery = serialize_delivery(delivery)
 
     #Socket Emit
     socketio.emit("new_delivery", cleaned_delivery, room=str(driver_id))
@@ -44,7 +44,7 @@ def notify_all_drivers_logic(delivery_id):
     if not delivery:
         return False, "Order not found", 0
 
-    cleaned_delivery = serialize_mongo(delivery)
+    cleaned_delivery = serialize_delivery(delivery)
 
     #Socket Broadcast
     socketio.emit("new_delivery", cleaned_delivery)
@@ -80,7 +80,7 @@ def notify_nearby_drivers_logic(delivery_id, driver_ids):
     if not delivery:
         return False, "Order not found", 0
 
-    cleaned_delivery = serialize_mongo(delivery)
+    cleaned_delivery = serialize_delivery(delivery)
 
     # Socket Emit to each selected driver room
     for driver_id in driver_ids:

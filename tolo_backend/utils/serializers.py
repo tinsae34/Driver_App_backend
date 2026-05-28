@@ -17,7 +17,7 @@ def serialize_delivery(doc):
         return doc
     doc = serialize_mongo(doc)
     # Attaching +03:00 timezone to all date fields as requested
-    date_fields = ["completed_at", "accepted_at", "picked_up_at", "assigned_at", "rejected_at", "createdAt"]
+    date_fields = ["completed_at", "accepted_at", "picked_up_at", "assigned_at", "rejected_at", "createdAt", "broadcast_at"]
     for field in date_fields:
         val = doc.get(field)
         if val and isinstance(val, str) and "+" not in val and "Z" not in val:
