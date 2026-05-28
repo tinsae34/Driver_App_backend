@@ -114,24 +114,24 @@ def _ensure_indexes():
     MongoDB skips creation if the index already exists.
     """
     # ---------- orders / deliveries ----------
-    ordersCol.create_index([("status", ASCENDING)], name="idx_status")
-    ordersCol.create_index([("assigned_driver_id", ASCENDING)], name="idx_assigned_driver_id")
-    ordersCol.create_index([("createdAt", DESCENDING)], name="idx_created_desc")
-    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("status", ASCENDING)], name="idx_driver_status")
-    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING)], name="idx_driver_created_desc")
-    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING), ("status", ASCENDING)], name="idx_driver_created_status")
+    ordersCol.create_index([("status", ASCENDING)])
+    ordersCol.create_index([("assigned_driver_id", ASCENDING)])
+    ordersCol.create_index([("createdAt", DESCENDING)])
+    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("status", ASCENDING)])
+    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING)])
+    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING), ("status", ASCENDING)])
 
     # ---------- drivers ----------
-    drivers_collection.create_index([("is_online", ASCENDING)], name="idx_is_online")
-    drivers_collection.create_index([("id", ASCENDING)], name="idx_driver_login_id", unique=True)
-    drivers_collection.create_index([("phone", ASCENDING)], name="idx_driver_phone", unique=True)
-    drivers_collection.create_index([("fcm_token", ASCENDING)], name="idx_fcm_token", sparse=True)
-    drivers_collection.create_index([("is_working_today", ASCENDING)], name="idx_is_working_today")
-    drivers_collection.create_index([("driver_type", ASCENDING)], name="idx_driver_type")
+    drivers_collection.create_index([("is_online", ASCENDING)])
+    drivers_collection.create_index([("id", ASCENDING)], unique=True)
+    drivers_collection.create_index([("phone", ASCENDING)], unique=True)
+    drivers_collection.create_index([("fcm_token", ASCENDING)], sparse=True)
+    drivers_collection.create_index([("is_working_today", ASCENDING)])
+    drivers_collection.create_index([("driver_type", ASCENDING)])
 
     # ---------- otps ----------
-    otps_collection.create_index([("phone", ASCENDING)], name="idx_otp_phone", unique=True)
-    otps_collection.create_index([("expires_at", ASCENDING)], name="idx_otp_ttl", expireAfterSeconds=0)
+    otps_collection.create_index([("phone", ASCENDING)], unique=True)
+    otps_collection.create_index([("expires_at", ASCENDING)], expireAfterSeconds=0)
 
     print("✅ MongoDB indexes ensured")
 
