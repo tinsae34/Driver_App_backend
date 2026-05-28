@@ -70,3 +70,51 @@ def notify_all_drivers_logic(delivery_id):
 
     gevent.spawn(broadcast_fcm)
     return True, None, len(online_drivers)
+
+def notify_nearby_drivers_logic(delivery_id, driver_ids):
+    try:
+        delivery = ordersCol.find_one({"_id": ObjectId(delivery_id)}) or ordersCol.find_one({"_id": delivery_id})
+    except:
+        delivery = ordersCol.find_one({"_id": delivery_id})
+
+    if not delivery:
+        return False, "Order not found", 0
+
+    cleaned_delivery = serialize_mongo(delivery)
+
+    # Socket Emit to each selected driver room
+    for driver_id in driver_ids:
+        try:
+            socketio.emit("new_delivery", cleaned_delivery, room=str(driver_id))
+        except Exception as e:
+            print(f"❌ Socket notify failed for driver {driver_id}: {e}")
+
+    # Build object ID list safely
+    oid_list = []
+    for did in driver_ids:
+        try:
+            oid_list.append(ObjectId(did))
+        except:
+            pass
+
+    # Notify selected drivers via FCM
+    target_drivers = list(drivers_collection.find({
+        "_id": {"$in": oid_list},
+        "fcm_token": {"$exists": True, "$ne": None}
+    }))
+
+    def broadcast_fcm():
+        for driver in target_drivers:
+            try:
+                send_fcm_push_safe(
+                    driver["fcm_token"], 
+                    "New Nearby Request! 📦", 
+                    f"Pickup: {delivery.get('pickup', '')}", 
+                    {"orderId": str(delivery_id), "type": "NEW_ORDER"}
+                )
+            except Exception as e:
+                print(f"❌ FCM failed for driver {driver.get('_id')}: {e}")
+
+    gevent.spawn(broadcast_fcm)
+    return True, None, len(driver_ids)
+

@@ -1,7 +1,7 @@
 from flask import Blueprint, request, jsonify, current_app
 from tolo_backend.utils.auth import require_internal_key
 from tolo_backend.extensions import socketio, drivers_collection
-from tolo_backend.services.internal import notify_driver_logic, notify_all_drivers_logic
+from tolo_backend.services.internal import notify_driver_logic, notify_all_drivers_logic, notify_nearby_drivers_logic
 from tolo_backend.services.driver import update_status
 from datetime import datetime
 from bson.objectid import ObjectId
@@ -36,6 +36,23 @@ def internal_notify_all_drivers():
         return jsonify({"success": False, "message": error}), 404
     
     return jsonify({"success": True, "notified_count": count})
+
+@internal_bp.post("/api/internal/notify_nearby_drivers")
+@require_internal_key
+def internal_notify_nearby_drivers():
+    data = request.json or {}
+    delivery_id = str(data.get("delivery_id", "")).strip()
+    driver_ids = data.get("driver_ids", [])
+    
+    if not delivery_id or not isinstance(driver_ids, list):
+        return jsonify({"success": False, "message": "Missing delivery_id or driver_ids (must be list)"}), 400
+        
+    success, error, count = notify_nearby_drivers_logic(delivery_id, driver_ids)
+    if not success:
+        return jsonify({"success": False, "message": error}), 404
+        
+    return jsonify({"success": True, "notified_count": count})
+
 
 @internal_bp.post("/api/internal/sync_order")
 @require_internal_key
