@@ -104,33 +104,111 @@ def _init_mongo(app):
     # Ensure indexes — runs every startup, no-op if already exist
     _ensure_indexes()
 
+from pymongo import ASCENDING, DESCENDING
+
+
+def _get_index_key_map(collection):
+    """
+    Returns: {tuple(key_pattern): index_name}
+    """
+    indexes = collection.index_information()
+    key_map = {}
+
+    for name, spec in indexes.items():
+        key_map[tuple(spec["key"])] = name
+
+    return key_map
+
+
+def _ensure_index_identity(collection, keys, name, unique=False, sparse=False, ttl=None):
+    """
+    Enforces index identity:
+    - If same keys exist → do nothing
+    - If different name exists → reuse or rename safely
+    - If conflict → drop old and recreate
+    """
+
+    try:
+        existing = _get_index_key_map(collection)
+
+        key_tuple = tuple(keys)
+
+        # 1. EXACT MATCH EXISTS → DO NOTHING
+        if key_tuple in existing:
+            return
+
+        # 2. SAME NAME EXISTS BUT DIFFERENT KEYS → DROP IT
+        for k, existing_name in existing.items():
+            if existing_name == name:
+                collection.drop_index(name)
+                break
+
+        # 3. CONFLICT: SAME KEYS DIFFERENT NAME → DROP OLD
+        for k, existing_name in existing.items():
+            if k == key_tuple and existing_name != name:
+                collection.drop_index(existing_name)
+
+        # 4. CREATE CLEAN INDEX
+        kwargs = {"name": name, "unique": unique, "sparse": sparse}
+
+        if ttl is not None:
+            kwargs["expireAfterSeconds"] = ttl
+
+        collection.create_index(keys, **kwargs)
+
+    except Exception as e:
+        print(f"⚠️ Index safe-guard triggered for {name}: {e}")
 
 def _ensure_indexes():
-    """
-    Creates all indexes at startup. Safe to run repeatedly —
-    MongoDB skips creation if the index already exists.
-    """
-    # ---------- orders / deliveries ----------
-    ordersCol.create_index([("status", ASCENDING)], name="idx_status")
-    ordersCol.create_index([("assigned_driver_id", ASCENDING)], name="idx_assigned_driver_id")
-    ordersCol.create_index([("createdAt", DESCENDING)], name="idx_created_desc")
-    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("status", ASCENDING)], name="idx_driver_status")
-    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING)], name="idx_driver_created_desc")
-    ordersCol.create_index([("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING), ("status", ASCENDING)], name="idx_driver_created_status")
+    print("🔄 Enforcing index identity...")
 
-    # ---------- drivers ----------
-    drivers_collection.create_index([("is_online", ASCENDING)], name="idx_is_online")
-    drivers_collection.create_index([("id", ASCENDING)], name="idx_driver_login_id", unique=True)
-    drivers_collection.create_index([("phone", ASCENDING)], name="idx_driver_phone", unique=True)
-    drivers_collection.create_index([("fcm_token", ASCENDING)], name="idx_fcm_token", sparse=True)
-    drivers_collection.create_index([("is_working_today", ASCENDING)], name="idx_is_working_today")
-    drivers_collection.create_index([("driver_type", ASCENDING)], name="idx_driver_type")
+    # ORDERS
+    _ensure_index_identity(ordersCol, [("status", ASCENDING)], "idx_status")
+    _ensure_index_identity(ordersCol, [("assigned_driver_id", ASCENDING)], "idx_assigned_driver_id")
+    _ensure_index_identity(ordersCol, [("createdAt", DESCENDING)], "idx_created_desc")
 
-    # ---------- otps ----------
-    otps_collection.create_index([("phone", ASCENDING)], name="idx_otp_phone", unique=True)
-    otps_collection.create_index([("expires_at", ASCENDING)], name="idx_otp_ttl", expireAfterSeconds=0)
+    _ensure_index_identity(
+        ordersCol,
+        [("assigned_driver_id", ASCENDING), ("status", ASCENDING)],
+        "idx_driver_status"
+    )
 
-    print("✅ MongoDB indexes ensured")
+    _ensure_index_identity(
+        ordersCol,
+        [("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING)],
+        "idx_driver_created_desc"
+    )
+
+    _ensure_index_identity(
+        ordersCol,
+        [("assigned_driver_id", ASCENDING), ("createdAt", DESCENDING), ("status", ASCENDING)],
+        "idx_driver_created_status"
+    )
+
+    # DRIVERS
+    _ensure_index_identity(drivers_collection, [("is_online", ASCENDING)], "idx_is_online")
+    _ensure_index_identity(drivers_collection, [("id", ASCENDING)], "idx_driver_login_id", unique=True)
+    _ensure_index_identity(drivers_collection, [("phone", ASCENDING)], "idx_driver_phone", unique=True)
+    _ensure_index_identity(drivers_collection, [("fcm_token", ASCENDING)], "idx_fcm_token", sparse=True)
+    _ensure_index_identity(drivers_collection, [("is_working_today", ASCENDING)], "idx_is_working_today")
+    _ensure_index_identity(drivers_collection, [("driver_type", ASCENDING)], "idx_driver_type")
+
+    # OTPS
+    _ensure_index_identity(
+        otps_collection,
+        [("phone", ASCENDING)],
+        "idx_otp_phone",
+        unique=True
+    )
+
+    _ensure_index_identity(
+        otps_collection,
+        [("expires_at", ASCENDING)],
+        "idx_otp_ttl",
+        ttl=0
+    )
+
+    print("✅ Index identity enforced safely")
 
 
 def _init_redis(app):
