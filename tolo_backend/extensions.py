@@ -16,10 +16,51 @@ redis_client: redis.Redis = None
 
 # Limiter — init_app() called inside init_extensions once app is available
 limiter = Limiter(key_func=get_remote_address)
-# MongoDB collections — set during init, imported directly by routes/services
-ordersCol = None
-drivers_collection = None
-otps_collection = None
+
+
+class CollectionProxy:
+    """
+    A lazy proxy for a PyMongo collection.
+
+    Problem: route/service modules do
+        ``from tolo_backend.extensions import drivers_collection``
+    at *import time*, before init_extensions() has run. That binds the name
+    to ``None`` forever — the later assignment inside _init_mongo() is never
+    seen by the already-imported references.
+
+    Solution: export a CollectionProxy instance instead of None. The proxy
+    object exists from the very first import, so callers get a real object.
+    All attribute accesses (find_one, find, update_one, …) are forwarded to
+    the real PyMongo Collection once _init_mongo() calls proxy._set(col).
+    """
+
+    def __init__(self, name: str):
+        self._name = name          # for helpful error messages
+        self._col = None           # filled in by _init_mongo
+
+    def _set(self, collection):
+        """Called once by _init_mongo() to wire up the real collection."""
+        self._col = collection
+
+    def __getattr__(self, item):
+        if item.startswith("_"):
+            raise AttributeError(item)
+        if self._col is None:
+            raise RuntimeError(
+                f"CollectionProxy '{self._name}' accessed before "
+                "init_extensions() was called. Check your startup order."
+            )
+        return getattr(self._col, item)
+
+    def __repr__(self):
+        status = repr(self._col) if self._col is not None else "<not initialised>"
+        return f"CollectionProxy({self._name!r}, col={status})"
+
+
+# MongoDB collection proxies — importable immediately; wired in _init_mongo()
+ordersCol: CollectionProxy = CollectionProxy("ordersCol")
+drivers_collection: CollectionProxy = CollectionProxy("drivers_collection")
+otps_collection: CollectionProxy = CollectionProxy("otps_collection")
 
 
 def init_extensions(app):
@@ -75,7 +116,7 @@ def _init_firebase(app):
 
 
 def _init_mongo(app):
-    global mongo_client, ordersCol, drivers_collection, otps_collection
+    global mongo_client
 
     mongo_client = MongoClient(
         app.config["MONGO_URI"],
@@ -95,11 +136,11 @@ def _init_mongo(app):
         raise
 
     db_orders = mongo_client["tolo_delivery"]
-    ordersCol = db_orders["deliveries"]
+    ordersCol._set(db_orders["deliveries"])
 
     db_drivers = mongo_client["drivers"]
-    drivers_collection = db_drivers["drivers"]
-    otps_collection = db_drivers["otps"]
+    drivers_collection._set(db_drivers["drivers"])
+    otps_collection._set(db_drivers["otps"])
 
     # Ensure indexes — runs every startup, no-op if already exist
     _ensure_indexes()
