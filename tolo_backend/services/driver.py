@@ -351,16 +351,17 @@ def update_status(driver_mongo_id, is_online, node_backend_url=None):
     except Exception:
         return False
 
-    # find current state first (IMPORTANT FIX)
-    current = drivers_collection.find_one({"_id": driver_oid}, {"is_online": 1})
-    if current and current.get("is_online") == is_online:
-        # no change → do nothing (prevents ping-pong)
-        return False
+    # =====================================================
+    # ONLINE
+    # =====================================================
 
     if is_online:
 
-        drivers_collection.update_one(
-            {"_id": driver_oid},
+        result = drivers_collection.update_one(
+            {
+                "_id": driver_oid,
+                "is_online": False
+            },
             {
                 "$set": {
                     "is_online": True,
@@ -370,10 +371,34 @@ def update_status(driver_mongo_id, is_online, node_backend_url=None):
             }
         )
 
+        changed = result.modified_count > 0
+
+        # already online
+        if not changed:
+
+            drivers_collection.update_one(
+                {"_id": driver_oid},
+                {
+                    "$set": {
+                        "last_seen": now_utc,
+                        "last_heartbeat": now_utc
+                    }
+                }
+            )
+
+            return False
+
+    # =====================================================
+    # OFFLINE
+    # =====================================================
+
     else:
 
-        drivers_collection.update_one(
-            {"_id": driver_oid},
+        result = drivers_collection.update_one(
+            {
+                "_id": driver_oid,
+                "is_online": True
+            },
             {
                 "$set": {
                     "is_online": False,
@@ -383,7 +408,15 @@ def update_status(driver_mongo_id, is_online, node_backend_url=None):
             }
         )
 
-    # safe async sync to Node (only on real change)
+        changed = result.modified_count > 0
+
+        if not changed:
+            return False
+
+    # =====================================================
+    # NODE DASHBOARD SYNC
+    # =====================================================
+
     try:
         if node_backend_url:
             fire_and_forget(
@@ -393,12 +426,19 @@ def update_status(driver_mongo_id, is_online, node_backend_url=None):
                     "is_online": is_online
                 }
             )
+
     except Exception as e:
+
         print(f"⚠️ Driver status sync failed: {e}")
 
-    # offline cleanup only once
+    # =====================================================
+    # OFFLINE AVAILABILITY RESET
+    # =====================================================
+
     if not is_online:
+
         try:
+
             fire_and_forget(
                 f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability",
                 {
@@ -406,7 +446,9 @@ def update_status(driver_mongo_id, is_online, node_backend_url=None):
                     "is_available": False
                 }
             )
+
         except Exception as e:
+
             print(f"⚠️ Availability reset failed: {e}")
 
     return True
@@ -420,9 +462,6 @@ def monitor_heartbeats(app, redis_client, socketio):
 
     HEARTBEAT_TTL = 60
     CHECK_INTERVAL = 15
-    GRACE_COUNT_LIMIT = 2
-
-    offline_grace_counter = {}
 
     print("✅ Redis heartbeat monitor started")
 
@@ -431,7 +470,7 @@ def monitor_heartbeats(app, redis_client, socketio):
             online_drivers = list(
                 drivers_collection.find(
                     {"is_online": True},
-                    {"_id": 1}
+                    {"_id": 1, "name": 1}
                 )
             )
 
@@ -444,41 +483,32 @@ def monitor_heartbeats(app, redis_client, socketio):
                     continue
 
                 key = f"driver_alive:{driver_id}"
+
+                # TTL-based check (not exists check)
                 ttl = redis_client.ttl(key)
 
-                # driver still alive
-                if ttl and ttl > 0:
-                    offline_grace_counter.pop(driver_id, None)
-                    continue
+                # If key missing OR expired beyond grace period
+                if ttl is None or ttl <= 0:
+                    print(f"🔴 Driver OFFLINE (TTL expired): {driver_id}")
 
-                # start / increment grace counter
-                offline_grace_counter[driver_id] = offline_grace_counter.get(driver_id, 0) + 1
+                    try:
+                        mark_driver_offline(redis_client, driver_id)
+                    except Exception:
+                        pass
 
-                if offline_grace_counter[driver_id] < GRACE_COUNT_LIMIT:
-                    continue  # still in grace period
+                    with app.app_context():
+                        changed = update_status(driver_id, False)
 
-                print(f"🔴 DRIVER OFFLINE CONFIRMED: {driver_id}")
-
-                offline_grace_counter.pop(driver_id, None)
-
-                try:
-                    mark_driver_offline(redis_client, driver_id)
-                except Exception:
-                    pass
-
-                with app.app_context():
-                    changed = update_status(driver_id, False)
-
-                if changed:
-                    socketio.emit(
-                        "driver_status_updated",
-                        {
-                            "driver_id": driver_id,
-                            "is_online": False,
-                            "last_seen": now.isoformat() + "Z"
-                        },
-                        room="admin_room"
-                    )
+                    if changed:
+                        socketio.emit(
+                            "driver_status_updated",
+                            {
+                                "driver_id": driver_id,
+                                "is_online": False,
+                                "last_seen": now.isoformat() + "Z"
+                            },
+                            room="admin_room"
+                        )
 
         except Exception as e:
             print(f"❌ Heartbeat monitor error: {e}")
