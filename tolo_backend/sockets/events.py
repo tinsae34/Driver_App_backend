@@ -121,8 +121,10 @@ def handle_join_driver(data):
     _register_sid(request.sid, driver_id)
     
     if redis_client:
-        redis_client.set(f"driver_alive:{driver_id}", "1", ex=60)
+        redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)  # Reduced from 60 to 30 seconds
         redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
+        # Add driver to active set for heartbeat monitoring
+        redis_client.sadd("active_drivers_set", driver_id)
 
     logger.info("Driver %s joined socket layer securely (sid=%s)", driver_id, request.sid)
 
@@ -145,10 +147,12 @@ def handle_driver_online(data):
     join_room(driver_id)
 
     if redis_client:
-        redis_client.set(f"driver_alive:{driver_id}", "1", ex=60)
+        redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)  # Reduced from 60 to 30 seconds
         redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
         redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
         redis_client.hset("driver_presence", driver_id, "online")
+        # Add driver to active set for heartbeat monitoring
+        redis_client.sadd("active_drivers_set", driver_id)
 
     # Defer database updates and dashboard propagation to the Node sync route cleanly
     try:
@@ -168,7 +172,7 @@ def handle_heartbeat(data):
         return
 
     if redis_client:
-        redis_client.set(f"driver_alive:{driver_id}", "1", ex=60)
+        redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)  # Reduced from 60 to 30 seconds
         redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
         redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
         redis_client.hset("driver_heartbeats", driver_id, time.time())
@@ -233,7 +237,7 @@ def handle_update_location(data):
         _http_location_fallback(driver_id, lat, lng, speed=speed, heading=heading)
 
     if redis_client:
-        redis_client.set(f"driver_alive:{driver_id}", "1", ex=60)
+        redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)  # Reduced from 60 to 30 seconds
         redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
         redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
 
