@@ -240,30 +240,49 @@ def handle_update_location(data):
 
 @socketio.on("disconnect")
 def handle_disconnect():
+    logger.info("🔍 DISCONNECT EVENT TRIGGERED for sid=%s", request.sid)
+    
     driver_id = _remove_sid(request.sid)
+    logger.info("🔍 Resolved driver_id: %s", driver_id)
+    
     if not driver_id:
+        logger.warning("⚠️ No driver_id found for sid=%s - likely a dashboard connection", request.sid)
         return
 
+    logger.info("🔍 Checking active sids for driver %s", driver_id)
+    has_active = _has_active_sids(driver_id)
+    logger.info("🔍 Has active sids: %s", has_active)
+    
     # Defer immediate destruction to allow connection recovery windows
-    if not _has_active_sids(driver_id):
+    if not has_active:
+        logger.info("🔍 No active sids, proceeding with offline logic for driver %s", driver_id)
+        
         if redis_client:
             redis_client.set(f"driver_alive:{driver_id}", "1", ex=15)
             redis_client.set(f"driver_presence:{driver_id}", "online", ex=15)
+            logger.info("🔍 Set Redis TTL keys (15s grace period) for driver %s", driver_id)
         
         # Mark driver offline in MongoDB and notify dashboard via Node.js backend
         try:
             from tolo_backend.extensions import drivers_collection
             from bson import ObjectId
             
+            logger.info("🔍 Querying MongoDB for driver %s", driver_id)
             # Query MongoDB to find driver and check if currently online
             driver_doc = drivers_collection.find_one({"_id": ObjectId(driver_id)})
+            
+            if driver_doc:
+                logger.info("🔍 Driver doc found. is_online=%s, name=%s", driver_doc.get("is_online"), driver_doc.get("name"))
+            else:
+                logger.warning("⚠️ Driver doc NOT found in MongoDB for driver_id=%s", driver_id)
             
             if driver_doc and driver_doc.get("is_online"):
                 # Driver is currently online - mark them offline
                 now = datetime.utcnow()
                 
+                logger.info("🔍 Updating MongoDB to mark driver %s offline", driver_id)
                 # Update MongoDB
-                drivers_collection.update_one(
+                result = drivers_collection.update_one(
                     {"_id": ObjectId(driver_id)},
                     {
                         "$set": {
@@ -273,23 +292,30 @@ def handle_disconnect():
                         }
                     }
                 )
+                logger.info("🔍 MongoDB update result: matched=%d, modified=%d", result.matched_count, result.modified_count)
                 
                 # Notify Node.js backend to emit driver_status_updated to dashboard
+                node_url = current_app.config.get('NODE_BACKEND_URL', 'NOT_SET')
+                internal_key = current_app.config.get('INTERNAL_SECRET_KEY', 'NOT_SET')
+                logger.info("🔍 Calling Node.js backend at %s", node_url)
+                logger.info("🔍 Using internal key: %s", internal_key[:10] + "..." if internal_key != 'NOT_SET' else 'NOT_SET')
+                
                 fire_and_forget(
-                    f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",
+                    f"{node_url}/api/internal/driver-status-sync",
                     {
                         "driver_id": driver_id,
                         "is_online": False
                     },
-                    headers={"x-internal-key": current_app.config.get("INTERNAL_SECRET_KEY")}
+                    headers={"x-internal-key": internal_key}
                 )
+                logger.info("🔍 fire_and_forget() called successfully")
                 
-                logger.info("🔴 Driver %s marked offline on disconnect (sid=%s)", driver_id, request.sid)
+                logger.info("🔴 Driver %s (%s) marked offline on disconnect (sid=%s)", driver_id, driver_doc.get("name", "Unknown"), request.sid)
             else:
-                logger.info("Socket layer cleanup complete for sid=%s (driver=%s) - driver not online", request.sid, driver_id)
+                logger.info("Socket layer cleanup complete for sid=%s (driver=%s) - driver not online or not found", request.sid, driver_id)
                 
         except Exception as e:
-            logger.error("Failed to mark driver %s offline on disconnect: %s", driver_id, e)
+            logger.error("❌ Failed to mark driver %s offline on disconnect: %s", driver_id, e, exc_info=True)
     else:
         logger.info("Socket layer cleanup complete for sid=%s (driver=%s) - has other active connections", request.sid, driver_id)
 
