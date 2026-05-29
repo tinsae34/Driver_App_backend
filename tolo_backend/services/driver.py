@@ -79,7 +79,7 @@ def update_availability(driver_mongo_id, is_available):
         fire_and_forget(
             f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability",
             {"driver_id": str(driver_mongo_id), "is_available": is_available},
-            headers={"x-internal-key": current_app.config.get("INTERNAL_KEY")}
+            headers={"x-internal-key": current_app.config.get("INTERNAL_SECRET_KEY")}
         )
     except Exception as e:
         print(f"⚠️ Availability routing sync interrupted: {e}")
@@ -118,7 +118,7 @@ def update_status(driver_mongo_id, is_online):
         fire_and_forget(
             f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",
             {"driver_id": str(driver_mongo_id), "is_online": is_online},
-            headers={"x-internal-key": current_app.config.get("INTERNAL_KEY")}
+            headers={"x-internal-key": current_app.config.get("INTERNAL_SECRET_KEY")}
         )
     except Exception:
         pass

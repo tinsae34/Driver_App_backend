@@ -151,7 +151,7 @@ def handle_driver_online(data):
         fire_and_forget(
             f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",
             {"driver_id": driver_id, "is_online": True},
-            headers={"x-internal-key": current_app.config.get("INTERNAL_KEY")}
+            headers={"x-internal-key": current_app.config.get("INTERNAL_SECRET_KEY")}
         )
     except Exception:
         logger.exception("driver_online webhook synchronization down")
@@ -212,7 +212,7 @@ def handle_disconnect():
 def _http_location_fallback(driver_id: str, lat: float, lng: float) -> None:
     try:
         url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-location"
-        internal_key = current_app.config.get("INTERNAL_KEY", "tolo_internal_secret_2024")
+        internal_key = current_app.config.get("INTERNAL_SECRET_KEY", "tolo_internal_secret_2024")
         fire_and_forget(
             url,
             {"driver_id": driver_id, "latitude": lat, "longitude": lng},
