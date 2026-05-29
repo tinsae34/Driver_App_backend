@@ -130,50 +130,21 @@ def update_status(driver_mongo_id, is_online):
 # Background Process: Redis Key Expiration Watchdog Loop
 # ---------------------------------------------------------------------------
 
+# Change this in event.py
 def monitor_heartbeats(app, r_client, sock_io):
-    CHECK_INTERVAL = 15
-    GRACE_LIMIT = 2
-    grace_counter = {}
-
-    print("✅ System background heartbeat loop initialized")
-
+    print("✅ Optimized Heartbeat Watchdog running")
     while True:
-        try:
-            # Query operational drivers from global database collection
-            online_drivers = drivers_collection.find({"is_online": True}, {"_id": 1})
+        if r_client:
+            # ONLY check the Redis set of drivers we know are active
+            # This is O(1) or O(N) in memory, not a DB hit
+            online_driver_ids = r_client.smembers("active_drivers_set")
             
-            for driver in online_drivers:
-                driver_id = str(driver["_id"])
-
-                if not r_client:
-                    continue
-
-                ttl = r_client.ttl(f"driver_alive:{driver_id}")
-
-                # If connection verification flag is healthy, strip trace counters
-                if ttl and ttl > 0:
-                    grace_counter.pop(driver_id, None)
-                    continue
-
-                # Increment verification windows for unstable drops
-                grace_counter[driver_id] = grace_counter.get(driver_id, 0) + 1
-
-                if grace_counter[driver_id] < GRACE_LIMIT:
-                    continue
-
-                # State degradation verified
-                grace_counter.pop(driver_id, None)
-                print(f"🔴 Watchdog drop-action processing driver offline: {driver_id}")
-
-                try:
-                    mark_driver_offline(r_client, driver_id)
-                except Exception:
-                    pass
-
-                with app.app_context():
-                    update_status(driver_id, False)
-
-        except Exception as e:
-            print(f"❌ Critical error in watchdog loop: {e}")
-
-        gevent.sleep(CHECK_INTERVAL)
+            for driver_id in online_driver_ids:
+                if not r_client.exists(f"driver_alive:{driver_id}"):
+                    print(f"🔴 Watchdog dropping: {driver_id}")
+                    r_client.srem("active_drivers_set", driver_id)
+                    # Trigger your status sync
+                    with app.app_context():
+                        update_status(driver_id, False)
+        
+        gevent.sleep(15)

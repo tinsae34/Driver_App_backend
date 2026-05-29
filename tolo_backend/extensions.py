@@ -263,13 +263,15 @@ def _init_redis(app):
         return
 
     try:
+        # In your _init_redis function:
         r = redis.from_url(
             redis_url,
             decode_responses=True,
-            socket_connect_timeout=5,
-            health_check_interval=30,
-            socket_timeout=5,
+            socket_connect_timeout=10, # Increased
+            socket_timeout=10,         # Increased
+            health_check_interval=10,  # More frequent
             retry_on_timeout=True,
+            max_connections=20         # ADD THIS: Connection pool
         )
         r.ping()
 
