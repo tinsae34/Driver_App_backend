@@ -4,6 +4,7 @@ from flask_cors import cross_origin
 from bson import ObjectId
 
 from tolo_backend.extensions import drivers_collection, ordersCol, socketio, limiter
+from tolo_backend.services.driver import update_status, update_availability
 from tolo_backend.services.fcm import send_fcm_push_safe, save_driver_fcm_token
 from tolo_backend.services.otp import normalize_eth_phone, send_otp, verify_otp
 from tolo_backend.services.auth import create_driver_token
@@ -142,18 +143,7 @@ def set_driver_availability(driver_mongo_id):
         data = request.get_json()
         is_available = data.get("is_available", False)
 
-        drivers_collection.update_one(
-            {"_id": ObjectId(driver_mongo_id)},
-            {"$set": {
-                "is_working_today": is_available,
-                "last_availability_update": datetime.now(),
-            }}
-        )
-
-        fire_and_forget(
-            f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability",
-            {"driver_id": driver_mongo_id, "is_available": is_available}
-        )
+        update_availability(driver_mongo_id, is_available)
 
         return jsonify({"success": True})
     except Exception as e:
@@ -216,15 +206,7 @@ def update_driver_status(driver_id):
         data = request.json
         is_online = data.get("is_online", False)
 
-        drivers_collection.update_one(
-            {"_id": ObjectId(driver_id)},
-            {"$set": {"is_online": is_online}}
-        )
-
-        fire_and_forget(
-            f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",
-            {"driver_id": driver_id, "is_online": is_online}
-        )
+        update_status(driver_id, is_online)
 
         return jsonify({"success": True, "is_online": is_online})
     except Exception as e:

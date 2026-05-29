@@ -107,11 +107,19 @@ def update_status(driver_mongo_id, is_online):
         )
         if redis_client:
             redis_client.set(f"driver_alive:{str(driver_mongo_id)}", "1", ex=60)
+            redis_client.set(f"driver_presence:{str(driver_mongo_id)}", "online", ex=45)
+            redis_client.set(f"driver_heartbeat:{str(driver_mongo_id)}", now_utc.isoformat() + "Z", ex=86400)
     else:
         drivers_collection.update_one(
             {"_id": driver_oid},
             {"$set": {"is_online": False, "is_working_today": False, "last_seen": now_utc}}
         )
+        if redis_client:
+            try:
+                redis_client.delete(f"driver_presence:{str(driver_mongo_id)}")
+                redis_client.delete(f"driver_heartbeat:{str(driver_mongo_id)}")
+            except Exception as e:
+                print(f"⚠️ Failed to delete Redis presence in update_status: {e}")
 
     # Forward to Node backend which acts as the official pipeline to your dashboard
     try:
