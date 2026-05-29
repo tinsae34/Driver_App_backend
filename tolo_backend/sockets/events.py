@@ -7,7 +7,8 @@ from flask import request, current_app
 from flask_socketio import join_room, disconnect
 from gevent.pool import Pool
 
-from tolo_backend.extensions import socketio, redis_client
+from tolo_backend.extensions import socketio
+import tolo_backend.extensions as ext  # Import module for runtime access to redis_client
 from tolo_backend.utils.async_http import fire_and_forget
 from tolo_backend.services.location import (
     build_location_payload,
@@ -37,20 +38,20 @@ def _driver_sids_key(driver_id: str) -> str:
 
 def _register_sid(sid: str, driver_id: str) -> None:
     """Persist sid -> driver_id mapping across distributed nodes using Redis."""
-    if redis_client:
+    if ext.redis_client:
         try:
-            redis_client.hset(_SID_MAP_KEY, sid, driver_id)
-            redis_client.sadd(_driver_sids_key(driver_id), sid)
-            redis_client.expire(_driver_sids_key(driver_id), 7200) # 2 hours
+            ext.redis_client.hset(_SID_MAP_KEY, sid, driver_id)
+            ext.redis_client.sadd(_driver_sids_key(driver_id), sid)
+            ext.redis_client.expire(_driver_sids_key(driver_id), 7200) # 2 hours
         except Exception as e:
             logger.error("Failed to register sid in Redis: %s", e)
 
 
 def _resolve_sid(sid: str) -> Optional[str]:
     """Return driver_id for the given sid from Redis."""
-    if redis_client:
+    if ext.redis_client:
         try:
-            val = redis_client.hget(_SID_MAP_KEY, sid)
+            val = ext.redis_client.hget(_SID_MAP_KEY, sid)
             if val:
                 return val.decode('utf-8') if isinstance(val, bytes) else val
         except Exception as e:
@@ -61,25 +62,25 @@ def _resolve_sid(sid: str) -> Optional[str]:
 def _remove_sid(sid: str) -> Optional[str]:
     """Remove and return the driver_id associated with this sid securely."""
     driver_id = None
-    if redis_client:
+    if ext.redis_client:
         try:
-            val = redis_client.hget(_SID_MAP_KEY, sid)
+            val = ext.redis_client.hget(_SID_MAP_KEY, sid)
             if val:
                 driver_id = val.decode('utf-8') if isinstance(val, bytes) else val
-                redis_client.hdel(_SID_MAP_KEY, sid)
-                redis_client.srem(_driver_sids_key(driver_id), sid)
-                if redis_client.scard(_driver_sids_key(driver_id)) == 0:
-                    redis_client.delete(_driver_sids_key(driver_id))
+                ext.redis_client.hdel(_SID_MAP_KEY, sid)
+                ext.redis_client.srem(_driver_sids_key(driver_id), sid)
+                if ext.redis_client.scard(_driver_sids_key(driver_id)) == 0:
+                    ext.redis_client.delete(_driver_sids_key(driver_id))
         except Exception as e:
             logger.error("Failed to remove sid from Redis: %s", e)
     return driver_id
 
 
 def _has_active_sids(driver_id: str) -> bool:
-    if not redis_client:
+    if not ext.redis_client:
         return False
     try:
-        return redis_client.scard(_driver_sids_key(driver_id)) > 0
+        return ext.redis_client.scard(_driver_sids_key(driver_id)) > 0
     except Exception as e:
         logger.error("Failed to check active sids for driver %s: %s", driver_id, e)
         return False
@@ -125,25 +126,25 @@ def handle_join_driver(data):
     print(f"🔍 join_driver: Registering SID {request.sid}")
     _register_sid(request.sid, driver_id)
     
-    print(f"🔍 join_driver: redis_client is {'available' if redis_client else 'None'}")
+    print(f"🔍 join_driver: redis_client is {'available' if ext.redis_client else 'None'}")
     
-    if redis_client:
+    if ext.redis_client:
         try:
             # Set driver_alive key with 30s TTL
             print(f"🔍 join_driver: Setting driver_alive key")
-            redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)
+            ext.redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)
             
             print(f"🔍 join_driver: Setting driver_presence key")
-            redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
+            ext.redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
             
             # Add driver to active set for heartbeat monitoring
             print(f"🔍 join_driver: Adding to active_drivers_set")
-            result = redis_client.sadd("active_drivers_set", driver_id)
+            result = ext.redis_client.sadd("active_drivers_set", driver_id)
             print(f"🔍 join_driver: Added driver {driver_id} to active_drivers_set, result={result}")
             
             # Verify it was added
-            is_member = redis_client.sismember("active_drivers_set", driver_id)
-            set_size = redis_client.scard("active_drivers_set")
+            is_member = ext.redis_client.sismember("active_drivers_set", driver_id)
+            set_size = ext.redis_client.scard("active_drivers_set")
             print(f"🔍 join_driver: Verification - is_member={is_member}, set_size={set_size}")
         except Exception as e:
             print(f"❌ join_driver: Redis error: {e}")
@@ -158,7 +159,7 @@ def handle_join_driver(data):
 @socketio.on("join_admin_room")
 def handle_join_admin_room():
     join_room("admin_room")
-    locations = get_all_driver_locations(redis_client)
+    locations = get_all_driver_locations(ext.redis_client)
     socketio.emit("initial_locations", locations, room=request.sid)
     logger.info("Admin UI attached to socket streaming layer (sid=%s)", request.sid)
 
@@ -172,13 +173,13 @@ def handle_driver_online(data):
     _register_sid(request.sid, driver_id)
     join_room(driver_id)
 
-    if redis_client:
-        redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)  # Reduced from 60 to 30 seconds
-        redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
-        redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
-        redis_client.hset("driver_presence", driver_id, "online")
+    if ext.redis_client:
+        ext.redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)  # Reduced from 60 to 30 seconds
+        ext.redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
+        ext.redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
+        ext.redis_client.hset("driver_presence", driver_id, "online")
         # Add driver to active set for heartbeat monitoring
-        redis_client.sadd("active_drivers_set", driver_id)
+        ext.redis_client.sadd("active_drivers_set", driver_id)
 
     # Defer database updates and dashboard propagation to the Node sync route cleanly
     try:
@@ -197,11 +198,11 @@ def handle_heartbeat(data):
     if not driver_id:
         return
 
-    if redis_client:
-        redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)  # Reduced from 60 to 30 seconds
-        redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
-        redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
-        redis_client.hset("driver_heartbeats", driver_id, time.time())
+    if ext.redis_client:
+        ext.redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)  # Reduced from 60 to 30 seconds
+        ext.redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
+        ext.redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
+        ext.redis_client.hset("driver_heartbeats", driver_id, time.time())
 
 
 @socketio.on("driver_offline")
@@ -210,10 +211,10 @@ def handle_driver_offline(data):
     if not driver_id:
         return
 
-    if redis_client:
+    if ext.redis_client:
         try:
-            redis_client.delete(f"driver_presence:{driver_id}")
-            redis_client.delete(f"driver_heartbeat:{driver_id}")
+            ext.redis_client.delete(f"driver_presence:{driver_id}")
+            ext.redis_client.delete(f"driver_heartbeat:{driver_id}")
         except Exception as e:
             logger.warning("Failed to delete presence on driver_offline: %s", e)
 
@@ -240,15 +241,15 @@ def handle_update_location(data):
 
     # Redis-based jitter dedup — works correctly across all gunicorn workers.
     # An in-process dict would miss duplicate detection when requests land on different workers.
-    if redis_client:
+    if ext.redis_client:
         jitter_key = f"loc_jitter:{driver_id}"
         try:
-            cached = redis_client.get(jitter_key)
+            cached = ext.redis_client.get(jitter_key)
             new_val = f"{lat:.6f},{lng:.6f}"
             if cached and cached.decode('utf-8') == new_val:
                 # Identical position within 2-second window — skip redundant write
                 return
-            redis_client.set(jitter_key, new_val, ex=2)
+            ext.redis_client.set(jitter_key, new_val, ex=2)
         except Exception as e:
             logger.warning("Redis jitter check failed for driver %s: %s", driver_id, e)
 
@@ -257,15 +258,15 @@ def handle_update_location(data):
     accuracy = data.get("accuracy")
 
     payload = build_location_payload(driver_id, lat, lng, accuracy=accuracy, speed=speed, heading=heading)
-    success = publish_location(redis_client, payload)
+    success = publish_location(ext.redis_client, payload)
 
     if not success:
         _http_location_fallback(driver_id, lat, lng, speed=speed, heading=heading)
 
-    if redis_client:
-        redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)  # Reduced from 60 to 30 seconds
-        redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
-        redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
+    if ext.redis_client:
+        ext.redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)  # Reduced from 60 to 30 seconds
+        ext.redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
+        ext.redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
 
 
 @socketio.on("disconnect")
@@ -287,9 +288,9 @@ def handle_disconnect():
     if not has_active:
         logger.info("🔍 No active sids, proceeding with offline logic for driver %s", driver_id)
         
-        if redis_client:
-            redis_client.set(f"driver_alive:{driver_id}", "1", ex=15)
-            redis_client.set(f"driver_presence:{driver_id}", "online", ex=15)
+        if ext.redis_client:
+            ext.redis_client.set(f"driver_alive:{driver_id}", "1", ex=15)
+            ext.redis_client.set(f"driver_presence:{driver_id}", "online", ex=15)
             logger.info("🔍 Set Redis TTL keys (15s grace period) for driver %s", driver_id)
         
         # Mark driver offline in MongoDB and notify dashboard via Node.js backend

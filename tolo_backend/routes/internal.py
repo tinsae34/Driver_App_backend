@@ -7,7 +7,7 @@ from datetime import datetime
 from bson.objectid import ObjectId
 import time
 from tolo_backend.services.location import save_driver_location
-from tolo_backend.extensions import redis_client
+import tolo_backend.extensions as ext  # Import module, not the variable
 from tolo_backend.utils.async_http import fire_and_forget
 
 internal_bp = Blueprint("internal", __name__)
@@ -167,11 +167,11 @@ def internal_driver_location():
 
         throttle_key = f"loc_throttle:{driver_id}"
 
-        if redis_client:
+        if ext.redis_client:
 
             try:
 
-                is_new = redis_client.set(
+                is_new = ext.redis_client.set(
                     throttle_key,
                     "1",
                     ex=5,
@@ -181,7 +181,7 @@ def internal_driver_location():
                 if not is_new:
 
                     save_driver_location(
-                        redis_client,
+                        ext.redis_client,
                         str(driver_id),
                         lat,
                         lng,
@@ -232,18 +232,18 @@ def internal_driver_location():
         # REDIS HEARTBEAT TTL
         # =====================================================
 
-        if redis_client:
+        if ext.redis_client:
 
             try:
 
-                redis_client.set(
+                ext.redis_client.set(
                     f"driver_alive:{driver_mongo_id}",
                     "1",
                     ex=30  # Changed from 60 to 30 seconds to match heartbeat monitor
                 )
                 
                 # Add driver to active set for heartbeat monitoring
-                redis_client.sadd("active_drivers_set", driver_mongo_id)
+                ext.redis_client.sadd("active_drivers_set", driver_mongo_id)
                 
                 print(f"🔍 HTTP location: Set driver_alive for {driver_mongo_id}, TTL=30s")
 
@@ -321,7 +321,7 @@ def internal_driver_location():
         # =====================================================
 
         success = save_driver_location(
-            redis_client,
+            ext.redis_client,
             driver_mongo_id,
             lat,
             lng,
