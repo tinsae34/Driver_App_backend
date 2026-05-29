@@ -1,3 +1,7 @@
+from gevent import monkey
+
+monkey.patch_all()
+
 from flask_socketio import SocketIO
 from pymongo import MongoClient, ASCENDING, DESCENDING
 from flask_limiter import Limiter
@@ -6,9 +10,6 @@ import redis
 import firebase_admin
 from firebase_admin import credentials
 import json
-from gevent import monkey
-
-monkey.patch_all()
 
 socketio = SocketIO()
 mongo_client: MongoClient = None
@@ -120,8 +121,8 @@ def _init_mongo(app):
 
     mongo_client = MongoClient(
         app.config["MONGO_URI"],
-        maxPoolSize=100,
-        minPoolSize=50,
+        maxPoolSize=30,
+        minPoolSize=5,
         serverSelectionTimeoutMS=5000,
         connectTimeoutMS=5000,
         socketTimeoutMS=10000,
@@ -293,8 +294,8 @@ def _init_socketio(app):
     kwargs = {
         "cors_allowed_origins": "*",
         "async_mode": "gevent",
-        "ping_timeout": 60,
-        "ping_interval": 25,
+        "ping_timeout": 120,
+        "ping_interval": 30,
         "manage_session": False,
         "logger": False,
         "engineio_logger": False,
