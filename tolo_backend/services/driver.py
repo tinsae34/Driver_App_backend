@@ -168,21 +168,30 @@ def monitor_heartbeats(app, r_client, sock_io):
     print(f"🔍 Heartbeat: Checking driver_alive keys with 30s TTL")
     print(f"🔍 Heartbeat: Will check every 15 seconds")
     
+    iteration = 0
     while True:
         try:
+            iteration += 1
             if r_client:
                 # Get all drivers in the active set
                 online_driver_ids = r_client.smembers("active_drivers_set")
                 
+                # Always log, even if empty
+                print(f"🔍 Heartbeat iteration {iteration}: Found {len(online_driver_ids)} drivers in active_drivers_set")
+                
                 if online_driver_ids:
-                    print(f"🔍 Heartbeat: Checking {len(online_driver_ids)} active drivers")
+                    print(f"🔍 Heartbeat: Active drivers: {[d.decode('utf-8') if isinstance(d, bytes) else d for d in online_driver_ids]}")
                 
                 for driver_id_bytes in online_driver_ids:
                     driver_id = driver_id_bytes.decode('utf-8') if isinstance(driver_id_bytes, bytes) else driver_id_bytes
                     
                     # Check if driver_alive key exists
                     alive_key = f"driver_alive:{driver_id}"
-                    if not r_client.exists(alive_key):
+                    exists = r_client.exists(alive_key)
+                    
+                    print(f"🔍 Heartbeat: Checking driver {driver_id}, alive_key exists: {exists}")
+                    
+                    if not exists:
                         # Driver heartbeat expired - mark offline
                         print(f"🔴 Heartbeat: Driver {driver_id} expired (driver_alive key missing)")
                         
@@ -199,9 +208,12 @@ def monitor_heartbeats(app, r_client, sock_io):
                     else:
                         # Driver is still alive - check TTL for debugging
                         ttl = r_client.ttl(alive_key)
-                        if ttl < 10:
-                            print(f"⏰ Heartbeat: Driver {driver_id} TTL is low ({ttl}s remaining)")
+                        print(f"⏰ Heartbeat: Driver {driver_id} is alive, TTL: {ttl}s")
+            else:
+                print(f"❌ Heartbeat iteration {iteration}: Redis client is None!")
         except Exception as e:
             print(f"❌ Heartbeat monitor error: {e}")
+            import traceback
+            traceback.print_exc()
         
         gevent.sleep(15)
