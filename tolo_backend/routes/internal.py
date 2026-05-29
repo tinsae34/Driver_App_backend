@@ -239,8 +239,13 @@ def internal_driver_location():
                 redis_client.set(
                     f"driver_alive:{driver_mongo_id}",
                     "1",
-                    ex=60
+                    ex=30  # Changed from 60 to 30 seconds to match heartbeat monitor
                 )
+                
+                # Add driver to active set for heartbeat monitoring
+                redis_client.sadd("active_drivers_set", driver_mongo_id)
+                
+                print(f"🔍 HTTP location: Set driver_alive for {driver_mongo_id}, TTL=30s")
 
             except Exception as e:
 
