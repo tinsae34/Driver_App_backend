@@ -420,6 +420,9 @@ def monitor_heartbeats(app, redis_client, socketio):
 
     HEARTBEAT_TTL = 60
     CHECK_INTERVAL = 15
+    GRACE_COUNT_LIMIT = 2
+
+    offline_grace_counter = {}
 
     print("✅ Redis heartbeat monitor started")
 
@@ -428,7 +431,7 @@ def monitor_heartbeats(app, redis_client, socketio):
             online_drivers = list(
                 drivers_collection.find(
                     {"is_online": True},
-                    {"_id": 1, "name": 1}
+                    {"_id": 1}
                 )
             )
 
@@ -441,32 +444,41 @@ def monitor_heartbeats(app, redis_client, socketio):
                     continue
 
                 key = f"driver_alive:{driver_id}"
-
-                # TTL-based check (not exists check)
                 ttl = redis_client.ttl(key)
 
-                # If key missing OR expired beyond grace period
-                if ttl is None or ttl <= 0:
-                    print(f"🔴 Driver OFFLINE (TTL expired): {driver_id}")
+                # driver still alive
+                if ttl and ttl > 0:
+                    offline_grace_counter.pop(driver_id, None)
+                    continue
 
-                    try:
-                        mark_driver_offline(redis_client, driver_id)
-                    except Exception:
-                        pass
+                # start / increment grace counter
+                offline_grace_counter[driver_id] = offline_grace_counter.get(driver_id, 0) + 1
 
-                    with app.app_context():
-                        changed = update_status(driver_id, False)
+                if offline_grace_counter[driver_id] < GRACE_COUNT_LIMIT:
+                    continue  # still in grace period
 
-                    if changed:
-                        socketio.emit(
-                            "driver_status_updated",
-                            {
-                                "driver_id": driver_id,
-                                "is_online": False,
-                                "last_seen": now.isoformat() + "Z"
-                            },
-                            room="admin_room"
-                        )
+                print(f"🔴 DRIVER OFFLINE CONFIRMED: {driver_id}")
+
+                offline_grace_counter.pop(driver_id, None)
+
+                try:
+                    mark_driver_offline(redis_client, driver_id)
+                except Exception:
+                    pass
+
+                with app.app_context():
+                    changed = update_status(driver_id, False)
+
+                if changed:
+                    socketio.emit(
+                        "driver_status_updated",
+                        {
+                            "driver_id": driver_id,
+                            "is_online": False,
+                            "last_seen": now.isoformat() + "Z"
+                        },
+                        room="admin_room"
+                    )
 
         except Exception as e:
             print(f"❌ Heartbeat monitor error: {e}")
