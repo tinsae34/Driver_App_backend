@@ -1,5 +1,6 @@
 import logging
 import time
+from datetime import datetime
 from typing import Optional
 
 from flask import request, current_app
@@ -121,6 +122,7 @@ def handle_join_driver(data):
     
     if redis_client:
         redis_client.set(f"driver_alive:{driver_id}", "1", ex=60)
+        redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
 
     logger.info("Driver %s joined socket layer securely (sid=%s)", driver_id, request.sid)
 
@@ -144,6 +146,8 @@ def handle_driver_online(data):
 
     if redis_client:
         redis_client.set(f"driver_alive:{driver_id}", "1", ex=60)
+        redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
+        redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
         redis_client.hset("driver_presence", driver_id, "online")
 
     # Defer database updates and dashboard propagation to the Node sync route cleanly
@@ -165,7 +169,33 @@ def handle_heartbeat(data):
 
     if redis_client:
         redis_client.set(f"driver_alive:{driver_id}", "1", ex=60)
+        redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
+        redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
         redis_client.hset("driver_heartbeats", driver_id, time.time())
+
+
+@socketio.on("driver_offline")
+def handle_driver_offline(data):
+    driver_id = _authenticate_driver(data)
+    if not driver_id:
+        return
+
+    if redis_client:
+        try:
+            redis_client.delete(f"driver_presence:{driver_id}")
+            redis_client.delete(f"driver_heartbeat:{driver_id}")
+        except Exception as e:
+            logger.warning("Failed to delete presence on driver_offline: %s", e)
+
+    # Notify Node backend of manual offline status
+    try:
+        fire_and_forget(
+            f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",
+            {"driver_id": driver_id, "is_online": False},
+            headers={"x-internal-key": current_app.config.get("INTERNAL_SECRET_KEY")}
+        )
+    except Exception:
+        logger.exception("driver_offline webhook synchronization down")
 
 
 @socketio.on("update_location")
@@ -204,6 +234,8 @@ def handle_update_location(data):
 
     if redis_client:
         redis_client.set(f"driver_alive:{driver_id}", "1", ex=60)
+        redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
+        redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
 
 
 @socketio.on("disconnect")
@@ -216,6 +248,7 @@ def handle_disconnect():
     if not _has_active_sids(driver_id):
         if redis_client:
             redis_client.set(f"driver_alive:{driver_id}", "1", ex=15)
+            redis_client.set(f"driver_presence:{driver_id}", "online", ex=15)
 
     logger.info("Socket layer cleanup complete for sid=%s (driver=%s)", request.sid, driver_id)
 

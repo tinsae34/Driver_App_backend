@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timezone
 
 LOCATION_TTL_SECONDS = 30  # drivers vanish from map after no location updates for 30s
-PRESENCE_TTL_SECONDS = 15  # fallback presence TTL when socket disconnect is missed
+PRESENCE_TTL_SECONDS = 45  # fallback presence TTL when socket disconnect is missed
 
 
 def build_location_payload(driver_id, lat, lng, accuracy=None, speed=None, heading=None):
@@ -33,7 +33,7 @@ def publish_location(redis_client, payload):
         pipe.hset("driver_locations", driver_id, serialized)
         pipe.set(f"driver_location_ttl:{driver_id}", "1", ex=LOCATION_TTL_SECONDS)
         # Presence TTL is a backup offline signal when a disconnect event is missed.
-        pipe.set(f"driver_presence:{driver_id}", "1", ex=PRESENCE_TTL_SECONDS)
+        pipe.set(f"driver_presence:{driver_id}", "online", ex=PRESENCE_TTL_SECONDS)
         # Stream for Node.js real-time pipeline
         pipe.xadd(
             "driver_location_stream",
@@ -56,7 +56,7 @@ def refresh_driver_presence(redis_client, driver_id):
     if not redis_client:
         return
     try:
-        redis_client.set(f"driver_presence:{driver_id}", "1", ex=PRESENCE_TTL_SECONDS)
+        redis_client.set(f"driver_presence:{driver_id}", "online", ex=PRESENCE_TTL_SECONDS)
     except Exception as e:
         print(f"⚠️ Failed to refresh driver presence: {e}")
 
