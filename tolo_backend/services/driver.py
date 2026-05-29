@@ -90,17 +90,31 @@ def update_status(driver_mongo_id, is_online):
     State modifier with strict conditional update check. 
     Prevents duplicate pipeline modifications.
     """
+    print(f"🔍 update_status called: driver_id={driver_mongo_id}, is_online={is_online}")
+    
     now_utc = datetime.utcnow()
     try:
         driver_oid = ObjectId(driver_mongo_id) if ObjectId.is_valid(driver_mongo_id) else driver_mongo_id
-    except Exception:
+    except Exception as e:
+        print(f"❌ update_status: Invalid driver_id format: {e}")
         return False
 
-    current = drivers_collection.find_one({"_id": driver_oid}, {"is_online": 1})
-    if current and current.get("is_online") == is_online:
+    current = drivers_collection.find_one({"_id": driver_oid}, {"is_online": 1, "name": 1})
+    if not current:
+        print(f"❌ update_status: Driver {driver_mongo_id} not found in database")
+        return False
+    
+    driver_name = current.get("name", "Unknown")
+    current_status = current.get("is_online", False)
+    
+    print(f"🔍 update_status: Driver {driver_name} current status: {current_status}, target: {is_online}")
+    
+    if current_status == is_online:
+        print(f"⚠️ update_status: Driver {driver_name} already {('online' if is_online else 'offline')}, skipping")
         return False  # Status matches target state, abandon write pipeline
 
     if is_online:
+        print(f"🟢 update_status: Marking driver {driver_name} ONLINE")
         drivers_collection.update_one(
             {"_id": driver_oid},
             {"$set": {"is_online": True, "last_seen": now_utc, "last_heartbeat": now_utc}}
@@ -110,6 +124,7 @@ def update_status(driver_mongo_id, is_online):
             redis_client.set(f"driver_presence:{str(driver_mongo_id)}", "online", ex=45)
             redis_client.set(f"driver_heartbeat:{str(driver_mongo_id)}", now_utc.isoformat() + "Z", ex=86400)
     else:
+        print(f"🔴 update_status: Marking driver {driver_name} OFFLINE")
         drivers_collection.update_one(
             {"_id": driver_oid},
             {"$set": {"is_online": False, "is_working_today": False, "last_seen": now_utc}}
@@ -123,13 +138,19 @@ def update_status(driver_mongo_id, is_online):
 
     # Forward to Node backend which acts as the official pipeline to your dashboard
     try:
+        node_url = current_app.config['NODE_BACKEND_URL']
+        internal_key = current_app.config.get("INTERNAL_SECRET_KEY")
+        print(f"🚀 update_status: Calling Node.js backend at {node_url}")
+        print(f"🚀 update_status: Payload: driver_id={driver_mongo_id}, is_online={is_online}")
+        
         fire_and_forget(
-            f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",
+            f"{node_url}/api/internal/driver-status-sync",
             {"driver_id": str(driver_mongo_id), "is_online": is_online},
-            headers={"x-internal-key": current_app.config.get("INTERNAL_SECRET_KEY")}
+            headers={"x-internal-key": internal_key}
         )
-    except Exception:
-        pass
+        print(f"✅ update_status: fire_and_forget called successfully")
+    except Exception as e:
+        print(f"❌ update_status: fire_and_forget failed: {e}")
 
     return True
 
@@ -138,21 +159,49 @@ def update_status(driver_mongo_id, is_online):
 # Background Process: Redis Key Expiration Watchdog Loop
 # ---------------------------------------------------------------------------
 
-# Change this in event.py
 def monitor_heartbeats(app, r_client, sock_io):
+    """
+    Heartbeat monitor that checks for expired driver_alive keys.
+    Runs every 15 seconds and marks drivers offline if their heartbeat expired.
+    """
     print("✅ Optimized Heartbeat Watchdog running")
+    print(f"🔍 Heartbeat: Checking driver_alive keys with 30s TTL")
+    print(f"🔍 Heartbeat: Will check every 15 seconds")
+    
     while True:
-        if r_client:
-            # ONLY check the Redis set of drivers we know are active
-            # This is O(1) or O(N) in memory, not a DB hit
-            online_driver_ids = r_client.smembers("active_drivers_set")
-            
-            for driver_id in online_driver_ids:
-                if not r_client.exists(f"driver_alive:{driver_id}"):
-                    print(f"🔴 Watchdog dropping: {driver_id}")
-                    r_client.srem("active_drivers_set", driver_id)
-                    # Trigger your status sync
-                    with app.app_context():
-                        update_status(driver_id, False)
+        try:
+            if r_client:
+                # Get all drivers in the active set
+                online_driver_ids = r_client.smembers("active_drivers_set")
+                
+                if online_driver_ids:
+                    print(f"🔍 Heartbeat: Checking {len(online_driver_ids)} active drivers")
+                
+                for driver_id_bytes in online_driver_ids:
+                    driver_id = driver_id_bytes.decode('utf-8') if isinstance(driver_id_bytes, bytes) else driver_id_bytes
+                    
+                    # Check if driver_alive key exists
+                    alive_key = f"driver_alive:{driver_id}"
+                    if not r_client.exists(alive_key):
+                        # Driver heartbeat expired - mark offline
+                        print(f"🔴 Heartbeat: Driver {driver_id} expired (driver_alive key missing)")
+                        
+                        # Remove from active set
+                        r_client.srem("active_drivers_set", driver_id)
+                        
+                        # Mark driver offline
+                        with app.app_context():
+                            success = update_status(driver_id, False)
+                            if success:
+                                print(f"✅ Heartbeat: Driver {driver_id} marked offline successfully")
+                            else:
+                                print(f"⚠️ Heartbeat: Driver {driver_id} was already offline")
+                    else:
+                        # Driver is still alive - check TTL for debugging
+                        ttl = r_client.ttl(alive_key)
+                        if ttl < 10:
+                            print(f"⏰ Heartbeat: Driver {driver_id} TTL is low ({ttl}s remaining)")
+        except Exception as e:
+            print(f"❌ Heartbeat monitor error: {e}")
         
         gevent.sleep(15)
