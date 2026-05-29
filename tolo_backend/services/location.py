@@ -1,11 +1,11 @@
 import json
 from datetime import datetime, timezone
 
-LOCATION_TTL_SECONDS = 10  # driver vanishes from map after no location updates
+LOCATION_TTL_SECONDS = 30  # drivers vanish from map after no location updates for 30s
 PRESENCE_TTL_SECONDS = 15  # fallback presence TTL when socket disconnect is missed
 
 
-def build_location_payload(driver_id, lat, lng, accuracy=None):
+def build_location_payload(driver_id, lat, lng, accuracy=None, speed=None, heading=None):
     payload = {
         "driver_id": str(driver_id),
         "latitude": float(lat),
@@ -14,6 +14,10 @@ def build_location_payload(driver_id, lat, lng, accuracy=None):
     }
     if accuracy is not None:
         payload["accuracy"] = float(accuracy)
+    if speed is not None:
+        payload["speed"] = float(speed)
+    if heading is not None:
+        payload["heading"] = float(heading)
     return payload
 
 

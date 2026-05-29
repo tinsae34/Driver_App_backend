@@ -168,8 +168,6 @@ def handle_heartbeat(data):
         redis_client.hset("driver_heartbeats", driver_id, time.time())
 
 
-_last_location_cache = {}
-
 @socketio.on("update_location")
 def handle_update_location(data):
     driver_id = _resolve_sid(request.sid)
@@ -180,16 +178,29 @@ def handle_update_location(data):
     if lat is None:
         return
 
-    # Check cache to strip out high-frequency GPS jitter
-    if _last_location_cache.get(driver_id) == (lat, lng):
-        return
+    # Redis-based jitter dedup — works correctly across all gunicorn workers.
+    # An in-process dict would miss duplicate detection when requests land on different workers.
+    if redis_client:
+        jitter_key = f"loc_jitter:{driver_id}"
+        try:
+            cached = redis_client.get(jitter_key)
+            new_val = f"{lat:.6f},{lng:.6f}"
+            if cached and cached.decode('utf-8') == new_val:
+                # Identical position within 2-second window — skip redundant write
+                return
+            redis_client.set(jitter_key, new_val, ex=2)
+        except Exception as e:
+            logger.warning("Redis jitter check failed for driver %s: %s", driver_id, e)
 
-    _last_location_cache[driver_id] = (lat, lng)
-    payload = build_location_payload(driver_id, lat, lng)
+    speed = data.get("speed")
+    heading = data.get("heading")
+    accuracy = data.get("accuracy")
+
+    payload = build_location_payload(driver_id, lat, lng, accuracy=accuracy, speed=speed, heading=heading)
     success = publish_location(redis_client, payload)
 
     if not success:
-        _http_location_fallback(driver_id, lat, lng)
+        _http_location_fallback(driver_id, lat, lng, speed=speed, heading=heading)
 
     if redis_client:
         redis_client.set(f"driver_alive:{driver_id}", "1", ex=60)
@@ -209,13 +220,18 @@ def handle_disconnect():
     logger.info("Socket layer cleanup complete for sid=%s (driver=%s)", request.sid, driver_id)
 
 
-def _http_location_fallback(driver_id: str, lat: float, lng: float) -> None:
+def _http_location_fallback(driver_id: str, lat: float, lng: float, speed=None, heading=None) -> None:
     try:
         url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-location"
         internal_key = current_app.config.get("INTERNAL_SECRET_KEY", "tolo_internal_secret_2024")
+        body = {"driver_id": driver_id, "latitude": lat, "longitude": lng}
+        if speed is not None:
+            body["speed"] = speed
+        if heading is not None:
+            body["heading"] = heading
         fire_and_forget(
             url,
-            {"driver_id": driver_id, "latitude": lat, "longitude": lng},
+            body,
             headers={"x-internal-key": internal_key},
             retries=3,
         )
