@@ -201,145 +201,92 @@ def handle_join_admin_room():
 
 @socketio.on("driver_online")
 def handle_driver_online(data):
-    """
-    Called when driver app explicitly goes online.
-    """
     driver_id = data.get("driverId") or data.get("driver_id")
     if not driver_id:
         return
-        
-    from tolo_backend.services.driver import update_status
-    update_status(driver_id, True)
-    
-    # Register sid if not registered and refresh presence TTL
-    _register_sid(request.sid, driver_id)
-    _refresh_heartbeat(driver_id)
-    logger.info("driver_online received for driver %s (sid=%s)", driver_id, request.sid)
 
+    _register_sid(request.sid, driver_id)
+    join_room(driver_id)
+
+    # Redis is source of truth for presence
+    if redis_client:
+        redis_client.set(f"driver_alive:{driver_id}", "1", ex=60)
+        redis_client.hset("driver_presence", driver_id, "online")
+
+    # notify Node once (NOT Mongo here)
+    try:
+        fire_and_forget(
+            f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",
+            {"driver_id": driver_id, "is_online": True},
+            headers={"x-internal-key": current_app.config.get("INTERNAL_KEY")}
+        )
+    except Exception:
+        logger.exception("driver_online sync failed")
+
+    socketio.emit("driver_status_updated", {
+        "driver_id": driver_id,
+        "is_online": True
+    }, room="admin_room")
 
 @socketio.on("driver_heartbeat")
-@socketio.on("heartbeat")
 def handle_heartbeat(data):
-    """
-    Lightweight keepalive from the driver app.
-    Relies on the sid→driver mapping set during join_driver rather than
-    trusting the driver_id sent in the payload.
-    """
     driver_id = _resolve_sid(request.sid)
     if not driver_id:
-        # Fallback: accept payload driver_id but do not register a new mapping.
-        # A missing mapping usually means the worker restarted; the driver should
-        # reconnect and re-authenticate via join_driver.
         driver_id = data.get("driver_id") or data.get("driverId")
-        if driver_id:
-            logger.debug(
-                "heartbeat: sid %s not in Redis map, using payload driver_id=%s",
-                request.sid, driver_id,
-            )
-        else:
+        if not driver_id:
             return
 
-    _refresh_heartbeat(driver_id)
+    if redis_client:
+        redis_client.set(f"driver_alive:{driver_id}", "1", ex=60)
+        redis_client.hset("driver_heartbeats", driver_id, time.time())
 
-    # Sync heartbeat timestamp to MongoDB so the Node.js scheduler can see activity
-    try:
-        from tolo_backend.extensions import drivers_collection
-        from bson.objectid import ObjectId
-        from datetime import datetime
-        drivers_collection.update_one(
-            {"_id": ObjectId(driver_id)},
-            {"$set": {"last_seen": datetime.utcnow(), "last_heartbeat": datetime.utcnow()}}
-        )
-    except Exception as e:
-        logger.error("Failed to update heartbeat in MongoDB: %s", e)
 
+_last_location_cache = {}
 
 @socketio.on("update_location")
 def handle_update_location(data):
-    """
-    Receive a GPS update from a driver.
-
-    Flow:
-      1. Resolve driver identity from Redis (not from the payload).
-      2. Validate coordinate ranges.
-      3. Publish to Redis stream — Node.js reads this and broadcasts to dashboard.
-      4. Fall back to HTTP if Redis is down.
-      5. Refresh heartbeat timestamp.
-    """
-    # 1. Resolve identity server-side
     driver_id = _resolve_sid(request.sid)
     if not driver_id:
-        logger.warning("update_location from unauthenticated sid=%s — ignoring", request.sid)
         return
 
-    # 2. Validate coordinates
     lat, lng = _validate_coordinates(data.get("latitude"), data.get("longitude"))
     if lat is None:
-        logger.warning(
-            "update_location: invalid coordinates from driver=%s (raw=%s, %s)",
-            driver_id, data.get("latitude"), data.get("longitude"),
-        )
         return
 
-    # 3. Build payload and publish to Redis stream
+    # prevent spam duplicates (important in mobile GPS jitter)
+    key = f"{driver_id}"
+    prev = _last_location_cache.get(key)
+
+    if prev == (lat, lng):
+        return
+
+    _last_location_cache[key] = (lat, lng)
+
     payload = build_location_payload(driver_id, lat, lng)
-    payload["event_id"] = f"{driver_id}:{uuid.uuid4()}"
 
     success = publish_location(redis_client, payload)
 
-    # 4. HTTP fallback if Redis publish failed
     if not success:
         _http_location_fallback(driver_id, lat, lng)
 
-    # 5. Refresh heartbeat
-    _refresh_heartbeat(driver_id)
+    # refresh TTL presence
+    if redis_client:
+        redis_client.set(f"driver_alive:{driver_id}", "1", ex=60)
 
-    # NOTE: No admin_room emit here — Node.js owns dashboard broadcasting.
-    # Emitting here too would send every location update twice to dashboards.
-
-
-from tolo_backend.extensions import drivers_collection
-from bson.objectid import ObjectId
 
 @socketio.on("disconnect")
 def handle_disconnect():
-    """
-    Driver socket disconnected.
-    Marks the driver offline in Redis, MongoDB, and notifies the Node.js dashboard.
-    """
     driver_id = _remove_sid(request.sid)
-    if driver_id:
-        if not _has_active_sids(driver_id):
-            # 1. Mark offline in Redis (TTL cleanup)
-            mark_driver_offline(redis_client, driver_id)
+    if not driver_id:
+        return
 
-            # 2. Mark offline in MongoDB
-            try:
-                from datetime import datetime
-                drivers_collection.update_one(
-                    {"_id": ObjectId(driver_id)},
-                    {"$set": {"is_online": False, "last_seen": datetime.utcnow()}}
-                )
-            except Exception as e:
-                logger.error("Failed to update driver %s status in MongoDB: %s", driver_id, e)
+    if not _has_active_sids(driver_id):
+        # DO NOT force offline immediately
+        # but reduce TTL aggressively
+        if redis_client:
+            redis_client.set(f"driver_alive:{driver_id}", "1", ex=10)
 
-            # 3. Notify Node.js Dashboard
-            try:
-                url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
-                internal_key = current_app.config.get("INTERNAL_KEY", "tolo_internal_secret_2024")
-                fire_and_forget(url, {
-                    "driver_id": driver_id,
-                    "is_online": False
-                }, headers={"x-internal-key": internal_key})
-            except Exception:
-                logger.exception("Failed to sync disconnect for driver %s with Node.js", driver_id)
-
-            logger.info("Driver %s disconnected and marked offline (sid=%s)", driver_id, request.sid)
-        else:
-            logger.info("Driver %s disconnected from sid=%s but remains online via other active socket(s)", driver_id, request.sid)
-    else:
-        logger.debug("disconnect for sid=%s with no known driver mapping", request.sid)
-
+    logger.info("disconnect sid=%s driver=%s", request.sid, driver_id)
 
 # ---------------------------------------------------------------------------
 # Private helpers

@@ -343,7 +343,6 @@ def update_availability(driver_mongo_id, is_available):
 # =========================================================
 
 def update_status(driver_mongo_id, is_online, node_backend_url=None):
-
     now_utc = datetime.utcnow()
 
     try:
@@ -351,17 +350,15 @@ def update_status(driver_mongo_id, is_online, node_backend_url=None):
     except Exception:
         return False
 
-    # =====================================================
-    # ONLINE
-    # =====================================================
+    current = drivers_collection.find_one({"_id": driver_oid}, {"is_online": 1})
+
+    # prevent unnecessary writes
+    if current and current.get("is_online") == is_online:
+        return False
 
     if is_online:
-
-        result = drivers_collection.update_one(
-            {
-                "_id": driver_oid,
-                "is_online": False
-            },
+        drivers_collection.update_one(
+            {"_id": driver_oid},
             {
                 "$set": {
                     "is_online": True,
@@ -371,34 +368,13 @@ def update_status(driver_mongo_id, is_online, node_backend_url=None):
             }
         )
 
-        changed = result.modified_count > 0
-
-        # already online
-        if not changed:
-
-            drivers_collection.update_one(
-                {"_id": driver_oid},
-                {
-                    "$set": {
-                        "last_seen": now_utc,
-                        "last_heartbeat": now_utc
-                    }
-                }
-            )
-
-            return False
-
-    # =====================================================
-    # OFFLINE
-    # =====================================================
+        # IMPORTANT: reset Redis alive flag
+        if redis_client:
+            redis_client.set(f"driver_alive:{driver_mongo_id}", "1", ex=60)
 
     else:
-
-        result = drivers_collection.update_one(
-            {
-                "_id": driver_oid,
-                "is_online": True
-            },
+        drivers_collection.update_one(
+            {"_id": driver_oid},
             {
                 "$set": {
                     "is_online": False,
@@ -408,15 +384,7 @@ def update_status(driver_mongo_id, is_online, node_backend_url=None):
             }
         )
 
-        changed = result.modified_count > 0
-
-        if not changed:
-            return False
-
-    # =====================================================
-    # NODE DASHBOARD SYNC
-    # =====================================================
-
+    # Node sync (safe async)
     try:
         if node_backend_url:
             fire_and_forget(
@@ -426,30 +394,8 @@ def update_status(driver_mongo_id, is_online, node_backend_url=None):
                     "is_online": is_online
                 }
             )
-
-    except Exception as e:
-
-        print(f"⚠️ Driver status sync failed: {e}")
-
-    # =====================================================
-    # OFFLINE AVAILABILITY RESET
-    # =====================================================
-
-    if not is_online:
-
-        try:
-
-            fire_and_forget(
-                f"{current_app.config['NODE_BACKEND_URL']}/api/internal/sync-availability",
-                {
-                    "driver_id": driver_mongo_id,
-                    "is_available": False
-                }
-            )
-
-        except Exception as e:
-
-            print(f"⚠️ Availability reset failed: {e}")
+    except Exception:
+        pass
 
     return True
 
@@ -457,21 +403,20 @@ def update_status(driver_mongo_id, is_online, node_backend_url=None):
 # =========================================================
 # REDIS HEARTBEAT MONITOR
 # =========================================================
-
 def monitor_heartbeats(app, redis_client, socketio):
 
-    HEARTBEAT_TTL = 60
     CHECK_INTERVAL = 15
+    GRACE_LIMIT = 2
+
+    grace_counter = {}
 
     print("✅ Redis heartbeat monitor started")
 
     while True:
         try:
-            online_drivers = list(
-                drivers_collection.find(
-                    {"is_online": True},
-                    {"_id": 1, "name": 1}
-                )
+            online_drivers = drivers_collection.find(
+                {"is_online": True},
+                {"_id": 1}
             )
 
             now = datetime.utcnow()
@@ -482,33 +427,42 @@ def monitor_heartbeats(app, redis_client, socketio):
                 if not redis_client:
                     continue
 
-                key = f"driver_alive:{driver_id}"
+                ttl = redis_client.ttl(f"driver_alive:{driver_id}")
 
-                # TTL-based check (not exists check)
-                ttl = redis_client.ttl(key)
+                # still alive
+                if ttl and ttl > 0:
+                    grace_counter.pop(driver_id, None)
+                    continue
 
-                # If key missing OR expired beyond grace period
-                if ttl is None or ttl <= 0:
-                    print(f"🔴 Driver OFFLINE (TTL expired): {driver_id}")
+                # grace window
+                grace_counter[driver_id] = grace_counter.get(driver_id, 0) + 1
 
-                    try:
-                        mark_driver_offline(redis_client, driver_id)
-                    except Exception:
-                        pass
+                if grace_counter[driver_id] < GRACE_LIMIT:
+                    continue
 
-                    with app.app_context():
-                        changed = update_status(driver_id, False)
+                # CONFIRMED OFFLINE
+                grace_counter.pop(driver_id, None)
 
-                    if changed:
-                        socketio.emit(
-                            "driver_status_updated",
-                            {
-                                "driver_id": driver_id,
-                                "is_online": False,
-                                "last_seen": now.isoformat() + "Z"
-                            },
-                            room="admin_room"
-                        )
+                print(f"🔴 Driver OFFLINE CONFIRMED: {driver_id}")
+
+                try:
+                    mark_driver_offline(redis_client, driver_id)
+                except Exception:
+                    pass
+
+                with app.app_context():
+                    changed = update_status(driver_id, False)
+
+                if changed:
+                    socketio.emit(
+                        "driver_status_updated",
+                        {
+                            "driver_id": driver_id,
+                            "is_online": False,
+                            "last_seen": now.isoformat() + "Z"
+                        },
+                        room="admin_room"
+                    )
 
         except Exception as e:
             print(f"❌ Heartbeat monitor error: {e}")
