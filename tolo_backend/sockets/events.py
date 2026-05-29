@@ -119,21 +119,38 @@ def handle_join_driver(data):
         disconnect()
         return
 
+    print(f"🔍 join_driver: Joining room for driver {driver_id}")
     join_room(driver_id)
+    
+    print(f"🔍 join_driver: Registering SID {request.sid}")
     _register_sid(request.sid, driver_id)
     
+    print(f"🔍 join_driver: redis_client is {'available' if redis_client else 'None'}")
+    
     if redis_client:
-        # Set driver_alive key with 30s TTL
-        redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)
-        redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
-        # Add driver to active set for heartbeat monitoring
-        result = redis_client.sadd("active_drivers_set", driver_id)
-        print(f"🔍 join_driver: Added driver {driver_id} to active_drivers_set, result={result}")
-        
-        # Verify it was added
-        is_member = redis_client.sismember("active_drivers_set", driver_id)
-        set_size = redis_client.scard("active_drivers_set")
-        print(f"🔍 join_driver: Verification - is_member={is_member}, set_size={set_size}")
+        try:
+            # Set driver_alive key with 30s TTL
+            print(f"🔍 join_driver: Setting driver_alive key")
+            redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)
+            
+            print(f"🔍 join_driver: Setting driver_presence key")
+            redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
+            
+            # Add driver to active set for heartbeat monitoring
+            print(f"🔍 join_driver: Adding to active_drivers_set")
+            result = redis_client.sadd("active_drivers_set", driver_id)
+            print(f"🔍 join_driver: Added driver {driver_id} to active_drivers_set, result={result}")
+            
+            # Verify it was added
+            is_member = redis_client.sismember("active_drivers_set", driver_id)
+            set_size = redis_client.scard("active_drivers_set")
+            print(f"🔍 join_driver: Verification - is_member={is_member}, set_size={set_size}")
+        except Exception as e:
+            print(f"❌ join_driver: Redis error: {e}")
+            import traceback
+            traceback.print_exc()
+    else:
+        print(f"❌ join_driver: Redis client is None!")
 
     logger.info("Driver %s joined socket layer securely (sid=%s)", driver_id, request.sid)
 
