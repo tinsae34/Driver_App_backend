@@ -236,82 +236,50 @@ def monitor_heartbeats(app, redis_client, socketio):
     print("✅ Redis heartbeat monitor started")
 
     while True:
-
         try:
-
             online_drivers = list(
                 drivers_collection.find(
                     {"is_online": True},
-                    {
-                        "_id": 1,
-                        "name": 1
-                    }
+                    {"_id": 1, "name": 1}
                 )
             )
 
+            now = datetime.utcnow()
+
             for driver in online_drivers:
+                driver_id = str(driver["_id"])
 
-                try:
+                if not redis_client:
+                    continue
 
-                    driver_id = str(driver["_id"])
+                key = f"driver_alive:{driver_id}"
 
-                    alive = False
+                # TTL-based check (not exists check)
+                ttl = redis_client.ttl(key)
 
-                    if redis_client:
+                # If key missing OR expired beyond grace period
+                if ttl is None or ttl <= 0:
+                    print(f"🔴 Driver OFFLINE (TTL expired): {driver_id}")
 
-                        alive = redis_client.exists(
-                            f"driver_alive:{driver_id}"
-                        )
+                    try:
+                        mark_driver_offline(redis_client, driver_id)
+                    except Exception:
+                        pass
 
-                    if alive:
-                        continue
-
-                    print(
-                        f"🔴 Driver offline: "
-                        f"{driver.get('name', 'Unknown')} "
-                        f"({driver_id})"
-                    )
-
-                    if redis_client:
-
-                        try:
-
-                            mark_driver_offline(
-                                redis_client,
-                                driver_id
-                            )
-
-                        except Exception:
-                            pass
-
-                    with app.app_context():
-
-                        changed = update_status(
-                            driver_id,
-                            False
-                        )
+                    changed = update_status(driver_id, False)
 
                     if changed:
-
                         socketio.emit(
                             "driver_status_updated",
                             {
                                 "driver_id": driver_id,
                                 "is_online": False,
-                                "last_seen": datetime.utcnow().isoformat() + "Z"
+                                "last_seen": now.isoformat() + "Z"
                             },
                             room="admin_room"
                         )
 
-                except Exception as driver_error:
-
-                    print(
-                        f"❌ Driver heartbeat processing failed: "
-                        f"{driver_error}"
-                    )
-
         except Exception as e:
-
             print(f"❌ Heartbeat monitor error: {e}")
 
         gevent.sleep(CHECK_INTERVAL)
