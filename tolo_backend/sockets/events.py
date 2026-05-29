@@ -252,19 +252,18 @@ def handle_disconnect():
         
         # Mark driver offline in MongoDB and notify dashboard via Node.js backend
         try:
-            from tolo_backend.extensions import mongo
-            from datetime import datetime
+            from tolo_backend.extensions import drivers_collection
             from bson import ObjectId
             
             # Query MongoDB to find driver and check if currently online
-            driver_doc = mongo.db.drivers.find_one({"_id": ObjectId(driver_id)})
+            driver_doc = drivers_collection.find_one({"_id": ObjectId(driver_id)})
             
             if driver_doc and driver_doc.get("is_online"):
                 # Driver is currently online - mark them offline
                 now = datetime.utcnow()
                 
                 # Update MongoDB
-                mongo.db.drivers.update_one(
+                drivers_collection.update_one(
                     {"_id": ObjectId(driver_id)},
                     {
                         "$set": {
