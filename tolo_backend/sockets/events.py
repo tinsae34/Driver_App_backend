@@ -112,6 +112,8 @@ def _authenticate_driver(data: dict) -> Optional[str]:
 @socketio.on("join_driver")
 def handle_join_driver(data):
     driver_id = _authenticate_driver(data)
+    print(f"🔍 join_driver called: driver_id={driver_id}, sid={request.sid}")
+    
     if not driver_id:
         logger.warning("join_driver rejected - invalid payload (sid=%s)", request.sid)
         disconnect()
@@ -121,10 +123,17 @@ def handle_join_driver(data):
     _register_sid(request.sid, driver_id)
     
     if redis_client:
-        redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)  # Reduced from 60 to 30 seconds
+        # Set driver_alive key with 30s TTL
+        redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)
         redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
         # Add driver to active set for heartbeat monitoring
-        redis_client.sadd("active_drivers_set", driver_id)
+        result = redis_client.sadd("active_drivers_set", driver_id)
+        print(f"🔍 join_driver: Added driver {driver_id} to active_drivers_set, result={result}")
+        
+        # Verify it was added
+        is_member = redis_client.sismember("active_drivers_set", driver_id)
+        set_size = redis_client.scard("active_drivers_set")
+        print(f"🔍 join_driver: Verification - is_member={is_member}, set_size={set_size}")
 
     logger.info("Driver %s joined socket layer securely (sid=%s)", driver_id, request.sid)
 
