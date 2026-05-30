@@ -152,6 +152,42 @@ def handle_join_driver(data):
             traceback.print_exc()
     else:
         print(f"❌ join_driver: Redis client is None!")
+    
+    # Mark driver online in MongoDB and notify dashboard
+    # This ensures reconnection after temporary disconnection (phone call, etc.) brings driver back online
+    try:
+        from tolo_backend.extensions import drivers_collection
+        from bson import ObjectId
+        from datetime import datetime
+        
+        driver_doc = drivers_collection.find_one({"_id": ObjectId(driver_id)})
+        
+        if driver_doc and not driver_doc.get("is_online"):
+            # Driver was offline, mark them online
+            now = datetime.utcnow()
+            drivers_collection.update_one(
+                {"_id": ObjectId(driver_id)},
+                {
+                    "$set": {
+                        "is_online": True,
+                        "last_seen": now,
+                        "last_heartbeat": now
+                    }
+                }
+            )
+            
+            # Notify Node.js backend to update dashboard
+            try:
+                fire_and_forget(
+                    f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",
+                    {"driver_id": driver_id, "is_online": True},
+                    headers={"x-internal-key": current_app.config.get("INTERNAL_SECRET_KEY")}
+                )
+                print(f"🟢 join_driver: Marked driver {driver_id} online after reconnect")
+            except Exception:
+                logger.exception("join_driver: Failed to notify Node.js backend")
+    except Exception as e:
+        logger.error("join_driver: Failed to mark driver online: %s", e, exc_info=True)
 
     logger.info("Driver %s joined socket layer securely (sid=%s)", driver_id, request.sid)
 
