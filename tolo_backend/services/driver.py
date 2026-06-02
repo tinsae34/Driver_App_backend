@@ -120,7 +120,7 @@ def update_status(driver_mongo_id, is_online):
             {"$set": {"is_online": True, "last_seen": now_utc, "last_heartbeat": now_utc}}
         )
         if redis_client:
-            redis_client.set(f"driver_alive:{str(driver_mongo_id)}", "1", ex=60)
+            redis_client.set(f"driver_alive:{str(driver_mongo_id)}", "1", ex=30)  # Changed from 60 to 30 to match other handlers
             redis_client.set(f"driver_presence:{str(driver_mongo_id)}", "online", ex=45)
             redis_client.set(f"driver_heartbeat:{str(driver_mongo_id)}", now_utc.isoformat() + "Z", ex=86400)
     else:

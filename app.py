@@ -6,6 +6,7 @@ import json
 from flask import Flask, request, jsonify
 from flask.cli import load_dotenv
 from flask_cors import CORS, cross_origin
+from flask_compress import Compress
 from flask_socketio import SocketIO, join_room
 from pymongo import MongoClient
 from bson.objectid import ObjectId
@@ -53,6 +54,10 @@ firebase_admin.initialize_app(cred)
 
 
 app = Flask(__name__)
+
+# Enable compression for all responses (60-80% size reduction)
+Compress(app)
+
 CORS(app, resources={
     r"/api/*": {
         "origins": [

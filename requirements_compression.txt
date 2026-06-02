@@ -1,0 +1,4 @@
+# Add this to your existing requirements.txt
+# Or install directly: pip install flask-compress
+
+flask-compress==1.15

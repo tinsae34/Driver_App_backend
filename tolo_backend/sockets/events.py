@@ -113,83 +113,21 @@ def _authenticate_driver(data: dict) -> Optional[str]:
 @socketio.on("join_driver")
 def handle_join_driver(data):
     driver_id = _authenticate_driver(data)
-    print(f"🔍 join_driver called: driver_id={driver_id}, sid={request.sid}")
     
     if not driver_id:
         logger.warning("join_driver rejected - invalid payload (sid=%s)", request.sid)
         disconnect()
         return
 
-    print(f"🔍 join_driver: Joining room for driver {driver_id}")
+    # Just join the room and register SID
+    # DON'T set any Redis presence keys or mark driver as online
     join_room(driver_id)
-    
-    print(f"🔍 join_driver: Registering SID {request.sid}")
     _register_sid(request.sid, driver_id)
     
-    print(f"🔍 join_driver: redis_client is {'available' if ext.redis_client else 'None'}")
-    
-    if ext.redis_client:
-        try:
-            # Set driver_alive key with 30s TTL
-            print(f"🔍 join_driver: Setting driver_alive key")
-            ext.redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)
-            
-            print(f"🔍 join_driver: Setting driver_presence key")
-            ext.redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
-            
-            # Add driver to active set for heartbeat monitoring
-            print(f"🔍 join_driver: Adding to active_drivers_set")
-            result = ext.redis_client.sadd("active_drivers_set", driver_id)
-            print(f"🔍 join_driver: Added driver {driver_id} to active_drivers_set, result={result}")
-            
-            # Verify it was added
-            is_member = ext.redis_client.sismember("active_drivers_set", driver_id)
-            set_size = ext.redis_client.scard("active_drivers_set")
-            print(f"🔍 join_driver: Verification - is_member={is_member}, set_size={set_size}")
-        except Exception as e:
-            print(f"❌ join_driver: Redis error: {e}")
-            import traceback
-            traceback.print_exc()
-    else:
-        print(f"❌ join_driver: Redis client is None!")
-    
-    # Mark driver online in MongoDB and notify dashboard
-    # This ensures reconnection after temporary disconnection (phone call, etc.) brings driver back online
-    try:
-        from tolo_backend.extensions import drivers_collection
-        from bson import ObjectId
-        from datetime import datetime
-        
-        driver_doc = drivers_collection.find_one({"_id": ObjectId(driver_id)})
-        
-        if driver_doc and not driver_doc.get("is_online"):
-            # Driver was offline, mark them online
-            now = datetime.utcnow()
-            drivers_collection.update_one(
-                {"_id": ObjectId(driver_id)},
-                {
-                    "$set": {
-                        "is_online": True,
-                        "last_seen": now,
-                        "last_heartbeat": now
-                    }
-                }
-            )
-            
-            # Notify Node.js backend to update dashboard
-            try:
-                fire_and_forget(
-                    f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync",
-                    {"driver_id": driver_id, "is_online": True},
-                    headers={"x-internal-key": current_app.config.get("INTERNAL_SECRET_KEY")}
-                )
-                print(f"🟢 join_driver: Marked driver {driver_id} online after reconnect")
-            except Exception:
-                logger.exception("join_driver: Failed to notify Node.js backend")
-    except Exception as e:
-        logger.error("join_driver: Failed to mark driver online: %s", e, exc_info=True)
-
-    logger.info("Driver %s joined socket layer securely (sid=%s)", driver_id, request.sid)
+    # DON'T automatically mark driver online on join_driver
+    # Only mark them online when they explicitly emit driver_online event
+    # This prevents false positives where drivers connect but haven't toggled online yet
+    logger.info("Driver %s joined socket room (waiting for explicit driver_online event, sid=%s)", driver_id, request.sid)
 
 
 @socketio.on("join_admin_room")
@@ -299,10 +237,14 @@ def handle_update_location(data):
     if not success:
         _http_location_fallback(driver_id, lat, lng, speed=speed, heading=heading)
 
+    # Update heartbeat but DON'T set driver as online
+    # Location updates should not implicitly mark drivers as online
+    # Only explicit driver_online event should do that
     if ext.redis_client:
-        ext.redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)  # Reduced from 60 to 30 seconds
-        ext.redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
-        ext.redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
+        ext.redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)
+        # Only update heartbeat if driver is already marked online
+        if ext.redis_client.get(f"driver_presence:{driver_id}"):
+            ext.redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
 
 
 @socketio.on("disconnect")
