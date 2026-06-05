@@ -493,7 +493,10 @@ def verify_otp():
                 "fcm_token": fcm_token or driver.get("fcm_token")
             }
         }
-        print(f"✅ Successful login for: {driver.get('name')}. Sending response.")
+        try:
+            print(f"✅ Successful login for: {driver.get('name')}. Sending response.")
+        except Exception:
+            print("✅ Successful login. Sending response. (Name contains non-ASCII characters)")
         return jsonify(data_to_return)
 
     except Exception as e:
