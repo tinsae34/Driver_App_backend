@@ -47,6 +47,7 @@ def send_otp_route():
 
 # VERIFY OTP 
 @driver_bp.post("/verify_otp")
+@cross_origin()
 def verify_otp_route():
     try:
         data = request.get_json(silent=True) or {}
@@ -58,8 +59,6 @@ def verify_otp_route():
             return jsonify({"success": False, "message": "Phone and OTP required"}), 400
 
         phone = normalize_eth_phone(phone_raw)
-        if not phone:
-            return jsonify({"success": False, "message": "Invalid Ethiopian phone number"}), 400
         valid, message = verify_otp(phone, otp_input)
         if not valid:
             return jsonify({"success": False, "message": message}), 400
@@ -81,7 +80,7 @@ def verify_otp_route():
                     print(f"Background FCM error: {e}")
             socketio.start_background_task(bg_fcm)
 
-        print(f"[verify_otp] Login OK for driver: {repr(driver.get('name'))}")
+        print(f"✅ Login success: {driver.get('name')}")
         return jsonify({
             "success": True,
             # JWT token returned
@@ -97,7 +96,7 @@ def verify_otp_route():
         })
 
     except Exception as e:
-        print(f"[verify_otp] CRASH: {repr(e)}")
+        print(f"🔥 verify_otp crashed: {e}")
         return jsonify({"success": False, "message": "Internal Server Error"}), 500
 
 

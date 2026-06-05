@@ -428,16 +428,17 @@ def send_otp():
     return jsonify({"success": True, "message": "OTP sent", "phone": phone, "driver_type": driver.get("driver_type", "official")})
 
 @app.post("/api/driver/verify_otp")
+@cross_origin()
 def verify_otp():
     try:
-        print(f"[verify_otp] Received request. Content-Type: {request.content_type}")
+        print(f"📥 Received verify_otp request. Content-Type: {request.content_type}")
         data = request.get_json(silent=True) or {}
         phone_raw = data.get("phone")
         otp_input = data.get("otp")
         fcm_token = data.get("fcm_token")
 
         if not phone_raw or not otp_input:
-            print("[verify_otp] Missing phone or OTP in request")
+            print("⚠️ Missing phone or OTP in request")
             return jsonify({"success": False, "message": "Phone and OTP required"}), 400
 
         phone = normalize_eth_phone(phone_raw)
@@ -456,7 +457,7 @@ def verify_otp():
             db_expires_at = db_expires_at.replace(tzinfo=timezone.utc)
 
         if now_utc > db_expires_at:
-            print(f"[verify_otp] OTP Expired for {phone}")
+            print(f"⚠️ OTP Expired for {phone}")
             return jsonify({"success": False, "message": "OTP expired"}), 400
             
         if str(record["otp"]) != str(otp_input):
@@ -465,7 +466,7 @@ def verify_otp():
         # 3. Fetch Driver
         driver = drivers_collection.find_one({"phone": phone})
         if not driver:
-            print(f"[verify_otp] Driver not found in DB for phone: {phone}")
+            print(f"❌ Driver not found in DB for phone: {phone}")
             return jsonify({"success": False, "message": "Driver not registered"}), 404
 
         # 4. Background FCM Task (Use Socket.IO's task runner for stability)
@@ -493,11 +494,11 @@ def verify_otp():
                 "fcm_token": fcm_token or driver.get("fcm_token")
             }
         }
-        print(f"[verify_otp] Login OK for driver: {repr(driver.get('name'))}")
+        print(f"✅ Successful login for: {driver.get('name')}. Sending response.")
         return jsonify(data_to_return)
 
     except Exception as e:
-        print(f"[verify_otp] CRITICAL CRASH: {repr(e)}")
+        print(f"🔥 CRITICAL: verify_otp crashed: {str(e)}")
         return jsonify({"success": False, "message": "Internal Server Error"}), 500
 #UPDATE TOKEN
 @app.post("/api/driver/update-token")
