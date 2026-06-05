@@ -81,10 +81,7 @@ def verify_otp_route():
                     print(f"Background FCM error: {e}")
             socketio.start_background_task(bg_fcm)
 
-        try:
-            print(f"✅ Login success: {driver.get('name')}")
-        except Exception:
-            print("✅ Login success: (Name contains non-ASCII characters)")
+        print(f"[verify_otp] Login OK for driver: {repr(driver.get('name'))}")
         return jsonify({
             "success": True,
             # JWT token returned
@@ -100,7 +97,7 @@ def verify_otp_route():
         })
 
     except Exception as e:
-        print(f"🔥 verify_otp crashed: {e}")
+        print(f"[verify_otp] CRASH: {repr(e)}")
         return jsonify({"success": False, "message": "Internal Server Error"}), 500
 
 
