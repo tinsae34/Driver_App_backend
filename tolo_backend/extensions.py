@@ -101,17 +101,16 @@ def _init_firebase(app):
         return  # already initialized (e.g. during testing)
 
     firebase_key = app.config.get("FIREBASE_KEY")
-    if firebase_key:
-        try:
+    try:
+        if firebase_key:
             cred = credentials.Certificate(json.loads(firebase_key))
             print("✅ Firebase initialized from env var")
-        except Exception as e:
-            print(f"⚠️ Failed to parse FIREBASE_KEY: {e} — falling back to firebase-key1.json")
-            if not firebase_key:
-                raise RuntimeError("FIREBASE_KEY must be set in production")
-    else:
-        print("⚠️ FIREBASE_KEY not set — falling back to firebase-key1.json")
-        cred = credentials.Certificate("firebase-key1.json")
+        else:
+            print("⚠️ FIREBASE_KEY not set — falling back to firebase-key1.json")
+            cred = credentials.Certificate("firebase-key1.json")
+    except Exception as e:
+        print(f"🔥 Firebase initialization failed: {e}")
+        raise
 
     firebase_admin.initialize_app(cred)
 

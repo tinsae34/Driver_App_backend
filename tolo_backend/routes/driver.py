@@ -58,6 +58,8 @@ def verify_otp_route():
             return jsonify({"success": False, "message": "Phone and OTP required"}), 400
 
         phone = normalize_eth_phone(phone_raw)
+        if not phone:
+            return jsonify({"success": False, "message": "Invalid Ethiopian phone number"}), 400
         valid, message = verify_otp(phone, otp_input)
         if not valid:
             return jsonify({"success": False, "message": message}), 400

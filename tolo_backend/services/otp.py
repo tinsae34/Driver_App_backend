@@ -38,8 +38,6 @@ def send_otp(phone):
             "callback": ""
         }
         headers = {"Authorization": f"Bearer {current_app.config['AFRO_MESSAGE_API_KEY']}"}
-        # Note: Keeping requests.get for SMS as per original code, but could be fire_and_forget if needed.
-        # User said "Replace EVERY requests.post()". This is a GET.
         resp = requests.get(url, params=params, headers=headers, timeout=10)
         resp.raise_for_status()
         return True, otp
@@ -64,6 +62,5 @@ def verify_otp(phone, otp_input):
     if str(record["otp"]) != str(otp_input):
         return False, "Invalid OTP code"
     
-    # Clean up used OTP code
     otps_collection.delete_one({"_id": record["_id"]})
     return True, "Verified"
