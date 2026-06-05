@@ -13,4 +13,4 @@ class Config:
     FIREBASE_KEY = os.getenv("FIREBASE_KEY")
     INTERNAL_SECRET_KEY = "tolo_internal_secret_2024"
     PORT = int(os.getenv("PORT", 8080))
-    JWT_SECRET = os.getenv("JWT_SECRET")
+    JWT_SECRET = os.getenv("JWT_SECRET") or "tolo_driver_jwt_secret_fallback_key_2026"

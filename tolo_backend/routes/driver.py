@@ -47,7 +47,6 @@ def send_otp_route():
 
 # VERIFY OTP 
 @driver_bp.post("/verify_otp")
-@cross_origin()
 def verify_otp_route():
     try:
         data = request.get_json(silent=True) or {}

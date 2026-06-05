@@ -428,7 +428,6 @@ def send_otp():
     return jsonify({"success": True, "message": "OTP sent", "phone": phone, "driver_type": driver.get("driver_type", "official")})
 
 @app.post("/api/driver/verify_otp")
-@cross_origin()
 def verify_otp():
     try:
         print(f"📥 Received verify_otp request. Content-Type: {request.content_type}")
