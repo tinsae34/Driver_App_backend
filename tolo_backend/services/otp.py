@@ -42,8 +42,9 @@ def send_otp(phone):
         resp.raise_for_status()
         return True, otp
     except Exception as e:
-        print("AfroMessage GET SMS Error:", e)
-        return False, None
+        error_msg = f"SMS service error: {str(e)}"
+        print(f"❌ AfroMessage API Error: {error_msg}")
+        return False, error_msg
 
 def verify_otp(phone, otp_input):
     record = otps_collection.find_one({"phone": phone})
