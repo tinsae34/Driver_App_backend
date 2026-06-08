@@ -50,16 +50,28 @@ def send_otp_route():
 @cross_origin()
 def verify_otp_route():
     try:
+        print(f"📥 verify_otp called. Content-Type: {request.content_type}")
         data = request.get_json(silent=True) or {}
         phone_raw = data.get("phone")
         otp_input = data.get("otp")
         fcm_token = data.get("fcm_token")
+        
+        print(f"📥 Received: phone_raw={phone_raw}, otp={otp_input}, fcm_token={'present' if fcm_token else 'missing'}")
 
         if not phone_raw or not otp_input:
+            print("⚠️ Missing phone or OTP")
             return jsonify({"success": False, "message": "Phone and OTP required"}), 400
 
         phone = normalize_eth_phone(phone_raw)
+        print(f"📞 Normalized phone: {phone_raw} → {phone}")
+        
+        if not phone:
+            print("⚠️ Phone normalization failed")
+            return jsonify({"success": False, "message": "Invalid phone number format"}), 400
+        
         valid, message = verify_otp(phone, otp_input)
+        print(f"🔐 OTP verification result: valid={valid}, message={message}")
+        
         if not valid:
             return jsonify({"success": False, "message": message}), 400
 

@@ -5,15 +5,24 @@ from datetime import datetime, timedelta, timezone
 from tolo_backend.extensions import otps_collection
 
 def normalize_eth_phone(phone: str):
-    phone = phone.strip()
-    if phone.startswith("09"):
-        return "+251" + phone[1:]
-    elif phone.startswith("9"):
-        return "+251" + phone
-    elif phone.startswith("+251"):
-        return phone
-    else:
+    if not phone:
         return None
+    
+    phone = phone.strip()
+    print(f"🔧 normalize_eth_phone input: '{phone}'")
+    
+    if phone.startswith("09"):
+        result = "+251" + phone[1:]
+    elif phone.startswith("9"):
+        result = "+251" + phone
+    elif phone.startswith("+251"):
+        result = phone
+    else:
+        print(f"⚠️ Phone normalization failed - unrecognized format: {phone}")
+        return None
+    
+    print(f"✅ normalize_eth_phone output: '{result}'")
+    return result
 
 def send_otp(phone):
     otp = str(random.randint(1000, 9999))
@@ -47,9 +56,14 @@ def send_otp(phone):
         return False, error_msg
 
 def verify_otp(phone, otp_input):
+    print(f"🔍 verify_otp called: phone={phone}, otp_input={otp_input}")
+    
     record = otps_collection.find_one({"phone": phone})
     if not record:
+        print(f"❌ No OTP record found for phone: {phone}")
         return False, "No OTP request found for this number"
+    
+    print(f"✅ OTP record found: stored_otp={record.get('otp')}, expires_at={record.get('expires_at')}")
     
     now_utc = datetime.now(timezone.utc)
     db_expires_at = record["expires_at"]
@@ -58,10 +72,18 @@ def verify_otp(phone, otp_input):
         db_expires_at = db_expires_at.replace(tzinfo=timezone.utc)
 
     if now_utc > db_expires_at:
+        print(f"⏰ OTP expired: now={now_utc}, expires={db_expires_at}")
         return False, "OTP expired"
-        
-    if str(record["otp"]) != str(otp_input):
+    
+    stored_otp = str(record["otp"])
+    input_otp = str(otp_input)
+    
+    print(f"🔐 Comparing OTPs: stored='{stored_otp}' vs input='{input_otp}' (match={stored_otp == input_otp})")
+    
+    if stored_otp != input_otp:
+        print(f"❌ OTP mismatch!")
         return False, "Invalid OTP code"
     
     otps_collection.delete_one({"_id": record["_id"]})
+    print(f"✅ OTP verified successfully, record deleted")
     return True, "Verified"
