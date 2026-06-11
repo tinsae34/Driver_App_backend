@@ -1,6 +1,5 @@
 from datetime import datetime
 from flask import Blueprint, request, jsonify, current_app
-from flask_cors import cross_origin
 from bson import ObjectId
 
 from tolo_backend.extensions import drivers_collection, ordersCol, socketio, limiter
@@ -47,7 +46,6 @@ def send_otp_route():
 
 # VERIFY OTP 
 @driver_bp.post("/verify_otp")
-@cross_origin()
 def verify_otp_route():
     try:
         print(f"📥 verify_otp called. Content-Type: {request.content_type}")
