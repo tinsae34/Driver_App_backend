@@ -2,10 +2,11 @@ from datetime import datetime
 from flask import Blueprint, request, jsonify, current_app
 from bson import ObjectId
 
-from tolo_backend.extensions import ordersCol, socketio
+from tolo_backend.extensions import ordersCol, socketio, drivers_collection
 from tolo_backend.services.wallet import deduct_commission
 from tolo_backend.utils.auth import require_driver_auth
 from tolo_backend.utils.async_http import fire_and_forget
+from tolo_backend.utils.serializers import serialize_delivery, serialize_mongo
 from tolo_backend.utils.time import get_forced_local_time
 
 orders_bp = Blueprint("orders", __name__, url_prefix="/api/orders")
@@ -151,20 +152,66 @@ def reject_order(order_id):
         if not order:
             return jsonify({"success": False, "message": "Order not found"}), 404
 
-        ordersCol.update_one(
-            {"_id": ObjectId(order_id)},
-            {"$set": {
-                "status": "rejected",
-                "rejected_at": forced_now,
-                "assigned_driver_id": None,
-            }}
-        )
+        driver_id = request.driver_id
+        driver_doc = drivers_collection.find_one({"_id": ObjectId(driver_id)}) if ObjectId.is_valid(driver_id) else None
+        driver_name = driver_doc.get("name", "Unknown Driver") if driver_doc else "Unknown Driver"
 
-        sync_data = {
-            "order_id": str(order_id),
-            "status": "rejected",
-            "rejected_at": forced_now.isoformat(),
-        }
+        # Check if the order is in broadcast mode
+        is_broadcast = bool(order.get("broadcast_driver_ids"))
+
+        if is_broadcast:
+            # Broadcast mode: don't change global status to rejected, just record rejection
+            ordersCol.update_one(
+                {"_id": ObjectId(order_id)},
+                {
+                    "$addToSet": {
+                        "rejected_driver_ids": str(driver_id)
+                    },
+                    "$push": {
+                        "rejected_by_drivers": {
+                            "driver_id": str(driver_id),
+                            "driver_name": driver_name,
+                            "rejected_at": forced_now
+                        }
+                    }
+                }
+            )
+            # Re-fetch order to construct up-to-date sync payload
+            updated_order = ordersCol.find_one({"_id": ObjectId(order_id)})
+            rejected_by_list = serialize_mongo(updated_order.get("rejected_by_drivers", []))
+            rejected_ids_list = updated_order.get("rejected_driver_ids", [])
+
+            sync_data = {
+                "order_id": str(order_id),
+                "status": order.get("status", "pending"),
+                "rejected_by_drivers": rejected_by_list,
+                "rejected_driver_ids": rejected_ids_list
+            }
+        else:
+            # Non-broadcast/assigned mode: mark rejected globally
+            rejection_entry = {
+                "driver_id": str(driver_id),
+                "driver_name": driver_name,
+                "rejected_at": forced_now
+            }
+            ordersCol.update_one(
+                {"_id": ObjectId(order_id)},
+                {"$set": {
+                    "status": "rejected",
+                    "rejected_at": forced_now,
+                    "assigned_driver_id": None,
+                    "rejected_driver_ids": [str(driver_id)],
+                    "rejected_by_drivers": [rejection_entry]
+                }}
+            )
+            sync_data = {
+                "order_id": str(order_id),
+                "status": "rejected",
+                "rejected_at": forced_now.isoformat(),
+                "assigned_driver_id": None,
+                "rejected_driver_ids": [str(driver_id)],
+                "rejected_by_drivers": serialize_mongo([rejection_entry])
+            }
 
         socketio.emit("order_status_updated", sync_data)
         fire_and_forget(f"{current_app.config['NODE_BACKEND_URL']}/api/internal/status-sync", sync_data)
