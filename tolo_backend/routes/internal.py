@@ -232,25 +232,39 @@ def internal_driver_location():
         # REDIS HEARTBEAT TTL
         # =====================================================
 
+        was_present_in_redis = False
         if ext.redis_client:
 
             try:
+
+                presence_key = f"driver_presence:{driver_mongo_id}"
+                was_present_in_redis = bool(ext.redis_client.exists(presence_key))
 
                 ext.redis_client.set(
                     f"driver_alive:{driver_mongo_id}",
                     "1",
                     ex=30  # Changed from 60 to 30 seconds to match heartbeat monitor
                 )
+                ext.redis_client.set(
+                    presence_key,
+                    "online",
+                    ex=45
+                )
+                ext.redis_client.set(
+                    f"driver_heartbeat:{driver_mongo_id}",
+                    now_utc.isoformat() + "Z",
+                    ex=86400
+                )
                 
                 # Add driver to active set for heartbeat monitoring
                 ext.redis_client.sadd("active_drivers_set", driver_mongo_id)
                 
-                print(f"🔍 HTTP location: Set driver_alive for {driver_mongo_id}, TTL=30s")
+                print(f"🔍 HTTP location: Set driver_alive, presence, and heartbeat for {driver_mongo_id}")
 
             except Exception as e:
 
                 current_app.logger.warning(
-                    f"Redis heartbeat failed: {e}"
+                    f"Redis heartbeat/presence failed: {e}"
                 )
 
         # =====================================================
@@ -270,6 +284,11 @@ def internal_driver_location():
                 }
             }
         ).modified_count > 0
+
+        # If MongoDB is already online, but Redis presence key was missing (out of sync),
+        # we treat it as became_online to trigger the status sync and socket emit.
+        if not became_online and ext.redis_client and not was_present_in_redis:
+            became_online = True
 
         # lightweight heartbeat update
         if not became_online:
