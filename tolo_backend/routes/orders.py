@@ -216,6 +216,13 @@ def reject_order(order_id):
         socketio.emit("order_status_updated", sync_data)
         fire_and_forget(f"{current_app.config['NODE_BACKEND_URL']}/api/internal/status-sync", sync_data)
 
+        # If broadcast order, trigger automatic re-broadcast to remaining available drivers
+        if is_broadcast:
+            fire_and_forget(
+                f"{current_app.config['NODE_BACKEND_URL']}/api/internal/broadcast_nearby",
+                {"delivery_id": str(order_id)}
+            )
+
         return jsonify({"success": True})
 
     except Exception as e:

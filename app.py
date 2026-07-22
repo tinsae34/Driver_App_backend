@@ -784,21 +784,74 @@ def reject_order(order_id):
         if not order:
             return jsonify({"success": False, "message": "Order not found"}), 404
 
-        ordersCol.update_one(
-            {"_id": ObjectId(order_id)}, 
-            {"$set": {
-                "status": "rejected", 
-                "rejected_at": forced_now,
-                "assigned_driver_id": None 
-            }}
-        )
-        sync_data = {"order_id": str(order_id), "status": "rejected", "rejected_at": forced_now.isoformat()}
+        driver_id = request.headers.get("x-driver-id") or (request.json or {}).get("driver_id")
+        driver_name = "Unknown Driver"
+        if driver_id and ObjectId.is_valid(driver_id):
+            driver_doc = drivers_collection.find_one({"_id": ObjectId(driver_id)})
+            if driver_doc:
+                driver_name = driver_doc.get("name", "Unknown Driver")
+
+        is_broadcast = bool(order.get("broadcast_driver_ids"))
+
+        if is_broadcast:
+            rejection_entry = {
+                "driver_id": str(driver_id) if driver_id else "unknown",
+                "driver_name": driver_name,
+                "rejected_at": forced_now
+            }
+            ordersCol.update_one(
+                {"_id": ObjectId(order_id)},
+                {
+                    "$addToSet": {"rejected_driver_ids": str(driver_id)} if driver_id else {},
+                    "$push": {"rejected_by_drivers": rejection_entry}
+                }
+            )
+            updated_order = ordersCol.find_one({"_id": ObjectId(order_id)})
+            rejected_by_list = json.loads(json.dumps(updated_order.get("rejected_by_drivers", []), default=str))
+            rejected_ids_list = updated_order.get("rejected_driver_ids", [])
+
+            sync_data = {
+                "order_id": str(order_id),
+                "status": order.get("status", "pending"),
+                "rejected_by_drivers": rejected_by_list,
+                "rejected_driver_ids": rejected_ids_list
+            }
+        else:
+            rejection_entry = {
+                "driver_id": str(driver_id) if driver_id else "unknown",
+                "driver_name": driver_name,
+                "rejected_at": forced_now
+            }
+            ordersCol.update_one(
+                {"_id": ObjectId(order_id)}, 
+                {"$set": {
+                    "status": "rejected", 
+                    "rejected_at": forced_now,
+                    "assigned_driver_id": None,
+                    "rejected_driver_ids": [str(driver_id)] if driver_id else [],
+                    "rejected_by_drivers": [rejection_entry]
+                }}
+            )
+            sync_data = {
+                "order_id": str(order_id),
+                "status": "rejected",
+                "rejected_at": forced_now.isoformat(),
+                "assigned_driver_id": None,
+                "rejected_driver_ids": [str(driver_id)] if driver_id else [],
+                "rejected_by_drivers": [json.loads(json.dumps(rejection_entry, default=str))]
+            }
 
         socketio.emit('order_status_updated', sync_data)
         try:
             requests.post(f"{NODE_BACKEND_URL}/api/internal/status-sync", json=sync_data, headers={"x-internal-key": INTERNAL_KEY}, timeout=2)
         except Exception as e:
             print(f"Sync to Node failed: {e}")
+
+        if is_broadcast:
+            try:
+                requests.post(f"{NODE_BACKEND_URL}/api/internal/broadcast_nearby", json={"delivery_id": str(order_id)}, headers={"x-internal-key": INTERNAL_KEY}, timeout=2)
+            except Exception as e:
+                print(f"Re-broadcast trigger failed: {e}")
 
         return jsonify({"success": True})
     except Exception as e:
