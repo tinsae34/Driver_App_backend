@@ -755,18 +755,30 @@ def complete_order(order_id):
             driver_id = order.get("assigned_driver_id")
             if price > 0 and driver_id:
                 driver_doc = drivers_collection.find_one({"_id": ObjectId(driver_id)})
-                driver_type = (driver_doc.get("driver_type", "official") if driver_doc else "official").lower()
-                if driver_type in ("outsource", "walkman"):
+                raw_type = (driver_doc.get("driver_type", "official") if driver_doc else "official") or "official"
+                dt_clean = str(raw_type).lower().replace("_", " ").strip()
+                if dt_clean in ("outsource", "out source", "walkman", "walk man"):
                     deduction = round(price * 0.15, 2)
-                    requests.post(
-                        f"{NODE_BACKEND_URL}/api/drivers/wallet/update",
-                        json={"driver_id": str(driver_id), "amount": -deduction},
-                        headers={"x-internal-key": INTERNAL_KEY},
-                        timeout=3
+                    updated_order = ordersCol.find_one_and_update(
+                        {"_id": ObjectId(order_id), "commission_deducted": {"$ne": True}},
+                        {"$set": {
+                            "commission_deducted": True,
+                            "commission_amount": deduction,
+                            "commission_deducted_at": forced_now
+                        }}
                     )
-                    print(f"💸 Deducted {deduction} ETB (15% of {price}) from driver {driver_id} [{driver_type}]")
+                    if updated_order and updated_order.get("commission_deducted") is not True:
+                        requests.post(
+                            f"{NODE_BACKEND_URL}/api/drivers/wallet/update",
+                            json={"driver_id": str(driver_id), "amount": -deduction},
+                            headers={"x-internal-key": INTERNAL_KEY},
+                            timeout=3
+                        )
+                        print(f"💸 Deducted {deduction} ETB (15% of {price}) from driver {driver_id} [{raw_type}]")
+                    else:
+                        print(f"ℹ️ Wallet deduction already processed for order {order_id}")
                 else:
-                    print(f"ℹ️ Skipped wallet deduction for official driver {driver_id}")
+                    print(f"ℹ️ Skipped wallet deduction for non-wallet driver {driver_id} [{raw_type}]")
         except Exception as e:
             print(f"⚠️ Wallet deduction failed: {e}")
 
