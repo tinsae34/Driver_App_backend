@@ -41,8 +41,16 @@ def publish_location(redis_client, payload):
             maxlen=10000,
             approximate=True
         )
-        pipe.execute()
-        return True
+        results = pipe.execute()
+        
+        # Check if stream write succeeded (results[3] is the XADD response)
+        stream_id = results[3] if len(results) > 3 else None
+        if stream_id:
+            print(f"✅ Published location to stream for driver {driver_id}: {stream_id}")
+            return True
+        else:
+            print(f"⚠️ Stream write returned None for driver {driver_id}")
+            return False
     except Exception as e:
         print(f"⚠️ Failed to publish location: {e}")
         return False

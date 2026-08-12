@@ -235,16 +235,39 @@ def handle_update_location(data):
     success = publish_location(ext.redis_client, payload)
 
     if not success:
+        logger.warning("⚠️ Redis stream publish failed for driver %s, triggering HTTP fallback", driver_id)
         _http_location_fallback(driver_id, lat, lng, speed=speed, heading=heading)
 
-    # Update heartbeat but DON'T set driver as online
-    # Location updates should not implicitly mark drivers as online
-    # Only explicit driver_online event should do that
+    # 🔥 FIX: Auto-mark driver as ONLINE when receiving valid GPS updates
+    # If driver is sending active location data, they should be marked online
     if ext.redis_client:
         ext.redis_client.set(f"driver_alive:{driver_id}", "1", ex=30)
-        # Only update heartbeat if driver is already marked online
-        if ext.redis_client.get(f"driver_presence:{driver_id}"):
-            ext.redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
+        ext.redis_client.set(f"driver_presence:{driver_id}", "online", ex=45)
+        ext.redis_client.set(f"driver_heartbeat:{driver_id}", datetime.utcnow().isoformat() + "Z", ex=86400)
+    
+    # Also sync online status to MongoDB and Node.js if driver was previously offline
+    try:
+        from tolo_backend.extensions import drivers_collection
+        from bson import ObjectId
+        _id = ObjectId(driver_id)
+        
+        # Check current status
+        current_driver = drivers_collection.find_one({"_id": _id}, {"is_online": 1})
+        if current_driver and not current_driver.get("is_online"):
+            # Driver was offline, mark as online now
+            logger.info(f"🟢 Auto-marking driver {driver_id} as ONLINE (GPS active)")
+            drivers_collection.update_one(
+                {"_id": _id},
+                {"$set": {
+                    "is_online": True,
+                    "last_heartbeat": datetime.utcnow(),
+                    "last_seen": datetime.utcnow()
+                }}
+            )
+            # Notify Node.js backend to sync status
+            _sync_driver_status_to_node(driver_id, is_online=True)
+    except Exception as e:
+        logger.warning(f"Failed to auto-update driver online status: {e}")
 
 
 @socketio.on("disconnect")
@@ -346,3 +369,20 @@ def _http_location_fallback(driver_id: str, lat: float, lng: float, speed=None, 
         )
     except Exception:
         logger.exception("HTTP location state sync failure drop-down execution error")
+
+
+def _sync_driver_status_to_node(driver_id: str, is_online: bool) -> None:
+    """Sync driver online/offline status to Node.js backend via HTTP."""
+    try:
+        url = f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-status-sync"
+        internal_key = current_app.config.get("INTERNAL_SECRET_KEY", "tolo_internal_secret_2024")
+        body = {"driver_id": driver_id, "is_online": is_online}
+        fire_and_forget(
+            url,
+            body,
+            headers={"x-internal-key": internal_key},
+            retries=2,
+        )
+        logger.info(f"📤 Synced driver {driver_id} status (online={is_online}) to Node.js")
+    except Exception:
+        logger.exception("Driver status sync to Node.js failed")
