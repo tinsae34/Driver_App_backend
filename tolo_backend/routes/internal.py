@@ -347,25 +347,15 @@ def internal_driver_location():
             accuracy
         )
 
-        # =====================================================
-        # NODE LIVE MAP
-        # =====================================================
-
-        try:
-
-            fire_and_forget(
-                f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-location",
-                {
-                    "driver_id": driver_mongo_id,
-                    "latitude": lat,
-                    "longitude": lng,
-                    "accuracy": accuracy or 0,
-                    "timestamp": now_utc.isoformat() + "Z"
-                }
-            )
-
-        except Exception:
-            pass
+        # ❌ REMOVED: Duplicate HTTP call to Node.js
+        # This endpoint is itself a fallback - it should NOT call Node.js again
+        # Node.js stream consumer will read from Redis Stream instead
+        
+        # OLD CODE (created infinite loop):
+        # fire_and_forget(
+        #     f"{current_app.config['NODE_BACKEND_URL']}/api/internal/driver-location",
+        #     {...}
+        # )
 
         return jsonify({
             "success": True,
