@@ -27,6 +27,8 @@ def publish_location(redis_client, payload):
     try:
         driver_id = payload["driver_id"]
         serialized = json.dumps(payload)
+        lat = payload["latitude"]
+        lng = payload["longitude"]
 
         pipe = redis_client.pipeline()
         # Snapshot with TTL — auto-expires stale driver positions from the map.
@@ -35,10 +37,8 @@ def publish_location(redis_client, payload):
         # Presence TTL is a backup offline signal when a disconnect event is missed.
         pipe.set(f"driver_presence:{driver_id}", "online", ex=PRESENCE_TTL_SECONDS)
         
-        # Store in geospatial index for nearby driver queries
-        lat = payload["latitude"]
-        lng = payload["longitude"]
-        pipe.geoadd("driver_locations_geo", lng, lat, driver_id)
+        # Store in geospatial index for nearby driver queries (no options, just coordinates)
+        pipe.execute_command("GEOADD", "driver_locations_geo", str(lng), str(lat), driver_id)
         
         # Store detailed location data for Mini App access (5 min TTL)
         pipe.set(f"driver_location:{driver_id}", serialized, ex=300)
@@ -52,7 +52,7 @@ def publish_location(redis_client, payload):
         )
         results = pipe.execute()
         
-        # Check if stream write succeeded (results[5] is the XADD response after adding geoadd and detailed location)
+        # Check if stream write succeeded (results[5] is the XADD response)
         stream_id = results[5] if len(results) > 5 else None
         if stream_id:
             print(f"✅ Published location to stream for driver {driver_id}: {stream_id}")
