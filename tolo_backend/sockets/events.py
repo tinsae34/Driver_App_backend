@@ -234,9 +234,10 @@ def handle_update_location(data):
     payload = build_location_payload(driver_id, lat, lng, accuracy=accuracy, speed=speed, heading=heading)
     success = publish_location(ext.redis_client, payload)
 
+    # ✅ ONLY log if Redis write fails - no HTTP fallback needed
+    # Node.js stream consumer will read from Redis Stream
     if not success:
-        logger.warning("⚠️ Redis stream publish failed for driver %s, triggering HTTP fallback", driver_id)
-        _http_location_fallback(driver_id, lat, lng, speed=speed, heading=heading)
+        logger.error(f"❌ Redis stream publish failed for driver {driver_id} - location update LOST")
 
     # 🔥 FIX: Auto-mark driver as ONLINE when receiving valid GPS updates
     # If driver is sending active location data, they should be marked online

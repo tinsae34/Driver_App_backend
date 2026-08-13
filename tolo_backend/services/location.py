@@ -34,6 +34,15 @@ def publish_location(redis_client, payload):
         pipe.set(f"driver_location_ttl:{driver_id}", "1", ex=LOCATION_TTL_SECONDS)
         # Presence TTL is a backup offline signal when a disconnect event is missed.
         pipe.set(f"driver_presence:{driver_id}", "online", ex=PRESENCE_TTL_SECONDS)
+        
+        # Store in geospatial index for nearby driver queries
+        lat = payload["latitude"]
+        lng = payload["longitude"]
+        pipe.geoadd("driver_locations_geo", lng, lat, driver_id)
+        
+        # Store detailed location data for Mini App access (5 min TTL)
+        pipe.set(f"driver_location:{driver_id}", serialized, ex=300)
+        
         # Stream for Node.js real-time pipeline
         pipe.xadd(
             "driver_location_stream",
@@ -43,8 +52,8 @@ def publish_location(redis_client, payload):
         )
         results = pipe.execute()
         
-        # Check if stream write succeeded (results[3] is the XADD response)
-        stream_id = results[3] if len(results) > 3 else None
+        # Check if stream write succeeded (results[5] is the XADD response after adding geoadd and detailed location)
+        stream_id = results[5] if len(results) > 5 else None
         if stream_id:
             print(f"✅ Published location to stream for driver {driver_id}: {stream_id}")
             return True
